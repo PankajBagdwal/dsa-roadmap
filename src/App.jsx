@@ -1,0 +1,1312 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AIChatDrawer } from './components/AIChatDrawer'
+import { AIInput } from './components/AIInput'
+import { DetailPanel } from './components/DetailPanel'
+import {
+  BrandLogoIcon,
+  ChevronDownIcon,
+  DocumentSparkleIcon,
+  FilterFunnelIcon,
+  GraphNodesIcon,
+  HamburgerIcon,
+  HierarchyIcon,
+  MinusIcon,
+  MoonCircleIcon,
+  PlusIcon,
+  SearchIcon,
+  SortDownIcon,
+} from './components/Icons'
+import {
+  CommandSearchModal,
+  NavigationDrawer,
+  StudyBriefModal,
+  StudyPlanModal,
+  TopicDetailsModal,
+} from './components/Modals'
+import { PolicyGraph } from './components/PolicyGraph'
+import { ToolbarButton } from './components/ToolbarButton'
+import {
+  AI_AGENTS,
+  CHAT_STORAGE_KEY,
+  DATA_SOURCES,
+  DSA_CATEGORIES,
+  getCategoryStats,
+  getGlobalStats,
+  getStatus,
+  HISTORY_STORAGE_KEY,
+  loadHistoryMap,
+  loadJsonStorage,
+  loadProgressMap,
+  PREFS_STORAGE_KEY,
+  removeJsonStorage,
+  saveHistoryMap,
+  saveJsonStorage,
+  saveProgressMap,
+  STORAGE_KEY,
+} from './data/dsaData'
+import {
+  executeVoiceCommand,
+  extractWakeCommand,
+  getSpeechRecognitionCtor,
+  isVoiceSupported,
+  playWakeChime,
+  speakJarvis,
+  stopSpeaking,
+} from './utils/jarvisVoice'
+
+const NEXT_STATUS = {
+  not_started: 'in_progress',
+  in_progress: 'completed',
+  completed: 'not_started',
+}
+
+const STATUS_LABEL = {
+  not_started: 'Not Started',
+  in_progress: 'In Progress',
+  completed: 'Completed',
+}
+
+export default function App() {
+  // Load persisted preferences once on mount (never reset on refresh until user resets!)
+  const initialPrefs = useMemo(() => loadJsonStorage(PREFS_STORAGE_KEY, {}), [])
+
+  // Persistent DSA question progress map + completion date history
+  const [progressMap, setProgressMap] = useState(() => loadProgressMap())
+  const [historyMap, setHistoryMap] = useState(() => loadHistoryMap())
+
+  useEffect(() => {
+    saveProgressMap(progressMap)
+  }, [progressMap])
+
+  useEffect(() => {
+    saveHistoryMap(historyMap)
+  }, [historyMap])
+
+  // Sync progress across multiple open tabs automatically
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === STORAGE_KEY) setProgressMap(loadProgressMap())
+      if (e.key === HISTORY_STORAGE_KEY) setHistoryMap(loadHistoryMap())
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  const stampHistory = (qId, nextStatus) => {
+    const now = new Date()
+    const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    setHistoryMap((prev) => {
+      if (nextStatus === 'completed') {
+        if (prev[qId]) return prev
+        return { ...prev, [qId]: key }
+      }
+      if (!prev[qId]) return prev
+      const copy = { ...prev }
+      delete copy[qId]
+      return copy
+    })
+  }
+
+  // Core graph selection state: starts collapsed showing ONLY JARVIS orb!
+  const [roadmapExpanded, setRoadmapExpanded] = useState(false)
+  const [selectedCategoryId, setSelectedCategoryId] = useState(null)
+  const [selectedQuestionId, setSelectedQuestionId] = useState(null)
+  const [panelMode, setPanelMode] = useState('jarvis') // 'category' | 'question' | 'jarvis'
+
+  // Graph toolbar controls (persisted across refresh!)
+  const [viewMode, setViewMode] = useState(initialPrefs.viewMode || 'network')
+  const [zoom, setZoom] = useState(1)
+  const [filterStatus, setFilterStatus] = useState(initialPrefs.filterStatus || 'all')
+  const [filterDifficulty, setFilterDifficulty] = useState(initialPrefs.filterDifficulty || 'all')
+  const [sortMode, setSortMode] = useState(initialPrefs.sortMode || 'default')
+  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false)
+  const [sortPopoverOpen, setSortPopoverOpen] = useState(false)
+
+  // Theme & overlays (persisted across refresh!)
+  const [theme, setTheme] = useState(initialPrefs.theme || 'teal')
+  const [studyPlan, setStudyPlan] = useState(initialPrefs.studyPlan || { dailyPace: 3, focusDiff: 'Balanced' })
+  const [navOpen, setNavOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+
+  // Modals
+  const [topicModalOpen, setTopicModalOpen] = useState(false)
+  const [topicModalFilter, setTopicModalFilter] = useState('all')
+  const [planModalOpen, setPlanModalOpen] = useState(false)
+  const [briefModalOpen, setBriefModalOpen] = useState(false)
+
+  // AI Assistant state (chat messages, selected agent, sources persisted across refresh!)
+  const [prompt, setPrompt] = useState('')
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatMessages, setChatMessages] = useState(() => loadJsonStorage(CHAT_STORAGE_KEY, []))
+  const [activeAgent, setActiveAgent] = useState(
+    () => AI_AGENTS.find((a) => a.id === initialPrefs.activeAgentId) || AI_AGENTS[0]
+  )
+  const [sources, setSources] = useState(() => {
+    if (Array.isArray(initialPrefs.enabledSources)) {
+      return DATA_SOURCES.map((s) => ({
+        ...s,
+        enabled: initialPrefs.enabledSources.includes(s.id),
+      }))
+    }
+    return DATA_SOURCES
+  })
+
+  useEffect(() => {
+    saveJsonStorage(CHAT_STORAGE_KEY, chatMessages.slice(-40))
+  }, [chatMessages])
+
+  const [toast, setToast] = useState(null)
+
+  // Always-on "Hey Jarvis" hands-free voice assistant state
+  const [voiceState, setVoiceState] = useState('idle') // 'idle' | 'listening' | 'speaking'
+  const [wakeArmed, setWakeArmed] = useState(false)
+  const [voiceMuted, setVoiceMuted] = useState(Boolean(initialPrefs.voiceMuted))
+
+  // Persist user preferences automatically on every change
+  useEffect(() => {
+    saveJsonStorage(PREFS_STORAGE_KEY, {
+      theme,
+      viewMode,
+      filterStatus,
+      filterDifficulty,
+      sortMode,
+      voiceMuted,
+      studyPlan,
+      activeAgentId: activeAgent?.id,
+      enabledSources: sources.filter((s) => s.enabled).map((s) => s.id),
+    })
+  }, [theme, viewMode, filterStatus, filterDifficulty, sortMode, voiceMuted, studyPlan, activeAgent, sources])
+  const [voiceHud, setVoiceHud] = useState(null) // { heard, reply }
+  const recognitionRef = useRef(null)
+  const voiceCtxRef = useRef(null)
+  const wakeArmedRef = useRef(false)
+  const userPausedRef = useRef(false)
+  const awaitingCommandRef = useRef(false)
+  const speakingRef = useRef(false)
+  const voiceMutedRef = useRef(false)
+  const awaitTimerRef = useRef(null)
+  const restartTimerRef = useRef(null)
+  const netRetryRef = useRef(0)
+  const forceUsLangRef = useRef(false)
+  const [speechBlocked, setSpeechBlocked] = useState(false)
+  const lastCommandRef = useRef({ text: '', at: 0 })
+  const voiceSupported = useMemo(() => isVoiceSupported(), [])
+
+  useEffect(() => {
+    voiceMutedRef.current = voiceMuted
+  }, [voiceMuted])
+
+  const showNotice = (msg) => {
+    setToast(msg)
+    window.clearTimeout(window.__controlToastTimer)
+    window.__controlToastTimer = window.setTimeout(() => setToast(null), 2400)
+  }
+
+  const closeTopPopovers = () => {
+    setFilterPopoverOpen(false)
+    setSortPopoverOpen(false)
+    setProfileMenuOpen(false)
+  }
+
+  const selectedCategory = useMemo(
+    () => DSA_CATEGORIES.find((c) => c.id === selectedCategoryId) || DSA_CATEGORIES[2],
+    [selectedCategoryId]
+  )
+
+  const selectedQuestion = useMemo(() => {
+    if (!selectedQuestionId) return null
+    for (const cat of DSA_CATEGORIES) {
+      const found = cat.questions.find((q) => q.id === selectedQuestionId)
+      if (found) return found
+    }
+    return null
+  }, [selectedQuestionId])
+
+  const catStats = useMemo(
+    () => getCategoryStats(selectedCategory, progressMap),
+    [selectedCategory, progressMap]
+  )
+  const globalStats = useMemo(() => getGlobalStats(progressMap), [progressMap])
+
+  // Search catalog across all 18 topics + all questions
+  const searchCatalog = useMemo(() => {
+    const list = []
+    DSA_CATEGORIES.forEach((cat) => {
+      list.push({
+        type: 'category',
+        key: `cat-${cat.id}`,
+        id: cat.id,
+        title: cat.name,
+        subtitle: `DSA Topic • ${cat.questions.length} questions`,
+        badge: `${cat.questions.length}`,
+      })
+      cat.questions.forEach((q) => {
+        list.push({
+          type: 'question',
+          key: `q-${q.id}`,
+          id: q.id,
+          categoryId: cat.id,
+          question: q,
+          title: q.name,
+          subtitle: `${cat.name} • ${q.time} / ${q.space}`,
+          badge: q.difficulty,
+        })
+      })
+    })
+    return list
+  }, [])
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return searchCatalog.filter((i) => i.type === 'category').slice(0, 12)
+    return searchCatalog
+      .filter(
+        (i) =>
+          i.title.toLowerCase().includes(q) || i.subtitle.toLowerCase().includes(q)
+      )
+      .slice(0, 24)
+  }, [searchCatalog, searchQuery])
+
+  const handleSelectCategory = (catId) => {
+    closeTopPopovers()
+    setRoadmapExpanded(true)
+    setSelectedCategoryId(catId)
+    setSelectedQuestionId(null)
+    setPanelMode('category')
+  }
+
+  const handleSelectQuestion = (question) => {
+    closeTopPopovers()
+    setRoadmapExpanded(true)
+    setSelectedCategoryId(question.categoryId)
+    setSelectedQuestionId(question.id)
+    setPanelMode('question')
+  }
+
+  const handleSelectRootNode = () => {
+    closeTopPopovers()
+    if (!roadmapExpanded) {
+      setRoadmapExpanded(true)
+      setSelectedCategoryId(null)
+      setSelectedQuestionId(null)
+      setPanelMode('jarvis')
+      showNotice('JARVIS activated — 18 DSA topics expanded')
+    } else {
+      setRoadmapExpanded(false)
+      setSelectedCategoryId(null)
+      setSelectedQuestionId(null)
+      setPanelMode('jarvis')
+      showNotice('Roadmap collapsed to JARVIS core')
+    }
+  }
+
+  const handleSetQuestionStatus = (qId, nextStatus) => {
+    setProgressMap((prev) => ({ ...prev, [qId]: nextStatus }))
+    stampHistory(qId, nextStatus)
+    showNotice(`Marked as ${STATUS_LABEL[nextStatus]}`)
+  }
+
+  const handleCycleQuestionStatus = (qId) => {
+    setProgressMap((prev) => {
+      const next = NEXT_STATUS[prev[qId] || 'not_started']
+      stampHistory(qId, next)
+      showNotice(`Status: ${STATUS_LABEL[next]}`)
+      return { ...prev, [qId]: next }
+    })
+  }
+
+  const handlePromptSubmit = (text) => {
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const userMsg = { id: `u-${Date.now()}`, role: 'user', text, time }
+    // Run the same JARVIS command engine for typed commands too (works 100% offline!)
+    const { reply } = executeVoiceCommand(text, {
+      ...voiceCtxRef.current,
+      // Avoid double-appending chat messages from the AI fallback branch
+      appendChatMessage: () => {},
+    })
+    const aiMsg = {
+      id: `a-${Date.now() + 1}`,
+      role: 'assistant',
+      agent: activeAgent.name,
+      text: reply,
+      time,
+    }
+    setChatMessages((prev) => [...prev, userMsg, aiMsg])
+    setChatOpen(true)
+    setPrompt('')
+    speakJarvis(reply, {
+      muted: voiceMutedRef.current,
+      onStart: () => {
+        speakingRef.current = true
+        setVoiceState('speaking')
+      },
+      onEnd: () => {
+        speakingRef.current = false
+        setVoiceState('idle')
+      },
+    })
+  }
+
+  const handleExportJSON = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      overall: globalStats,
+      progressMap,
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'jarvis-dsa-progress.json'
+    a.click()
+    URL.revokeObjectURL(url)
+    setProfileMenuOpen(false)
+    showNotice('Exported progress JSON')
+  }
+
+  const handleResetProgress = () => {
+    const confirmed = window.confirm(
+      'Reset ALL saved DSA progress, history, study plan, and chat history? This cannot be undone.'
+    )
+    if (!confirmed) return
+    removeJsonStorage(STORAGE_KEY)
+    removeJsonStorage(HISTORY_STORAGE_KEY)
+    removeJsonStorage(PREFS_STORAGE_KEY)
+    removeJsonStorage(CHAT_STORAGE_KEY)
+    setProgressMap({})
+    setHistoryMap({})
+    setChatMessages([])
+    setStudyPlan({ dailyPace: 3, focusDiff: 'Balanced' })
+    setTheme('teal')
+    setVoiceMuted(false)
+    setActiveAgent(AI_AGENTS[0])
+    setSources(DATA_SOURCES)
+    setFilterStatus('all')
+    setFilterDifficulty('all')
+    setSortMode('default')
+    setZoom(1)
+    setViewMode('network')
+    setRoadmapExpanded(false)
+    setSelectedCategoryId(null)
+    setSelectedQuestionId(null)
+    setPanelMode('jarvis')
+    setProfileMenuOpen(false)
+    showNotice('All saved progress reset')
+  }
+
+  // Keep fresh state/actions available to Web Speech API callbacks
+  voiceCtxRef.current = {
+    selectedCategoryId,
+    selectedCategory,
+    selectedQuestion,
+    progressMap,
+    activeAgent,
+    setRoadmapExpanded,
+    setSelectedCategoryId,
+    setSelectedQuestionId,
+    setPanelMode,
+    selectCategory: handleSelectCategory,
+    selectQuestion: handleSelectQuestion,
+    setQuestionStatus: handleSetQuestionStatus,
+    setViewMode,
+    zoomIn: () => setZoom((z) => Math.min(1.24, Number((z + 0.08).toFixed(2)))),
+    zoomOut: () => setZoom((z) => Math.max(0.76, Number((z - 0.08).toFixed(2)))),
+    resetZoom: () => setZoom(1),
+    toggleTheme: () => setTheme((t) => (t === 'teal' ? 'midnight' : 'teal')),
+    openStudyPlan: () => setPlanModalOpen(true),
+    openBrief: () => setBriefModalOpen(true),
+    openSearch: () => setSearchOpen(true),
+    openTopicModal: () => {
+      setTopicModalFilter('all')
+      setTopicModalOpen(true)
+    },
+    backToCategory: () => {
+      setSelectedQuestionId(null)
+      setPanelMode('category')
+    },
+    setFilterDifficulty,
+    setFilterStatus,
+    clearFilters: () => {
+      setFilterStatus('all')
+      setFilterDifficulty('all')
+    },
+    setSortMode,
+    appendChatMessage: (userText, replyText) => {
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      setChatMessages((prev) => [
+        ...prev,
+        { id: `u-${Date.now()}`, role: 'user', text: userText, time },
+        { id: `a-${Date.now() + 1}`, role: 'assistant', agent: activeAgent.name, text: replyText, time },
+      ])
+      setRoadmapExpanded(true)
+      setChatOpen(true)
+    },
+  }
+
+  const runSpokenCommand = useCallback((spokenCommand, heardLabel) => {
+    const now = Date.now()
+    const key = spokenCommand.toLowerCase().trim()
+    if (!key) return
+    if (lastCommandRef.current.text === key && now - lastCommandRef.current.at < 1400) return
+    lastCommandRef.current = { text: key, at: now }
+
+    awaitingCommandRef.current = false
+    window.clearTimeout(awaitTimerRef.current)
+
+    const { reply } = executeVoiceCommand(spokenCommand, voiceCtxRef.current)
+    setVoiceHud({ heard: heardLabel || spokenCommand, reply })
+
+    speakingRef.current = true
+    speakJarvis(reply, {
+      muted: voiceMutedRef.current,
+      onStart: () => {
+        speakingRef.current = true
+        setVoiceState('speaking')
+      },
+      onEnd: () => {
+        speakingRef.current = false
+        setVoiceState('idle')
+        window.clearTimeout(window.__jarvisHudTimer)
+        window.__jarvisHudTimer = window.setTimeout(() => setVoiceHud(null), 4200)
+      },
+    })
+
+    if (voiceMutedRef.current) {
+      speakingRef.current = false
+      setVoiceState('idle')
+      window.clearTimeout(window.__jarvisHudTimer)
+      window.__jarvisHudTimer = window.setTimeout(() => setVoiceHud(null), 4200)
+    }
+  }, [])
+
+  const stopWakeListener = useCallback(() => {
+    wakeArmedRef.current = false
+    awaitingCommandRef.current = false
+    window.clearTimeout(awaitTimerRef.current)
+    window.clearTimeout(restartTimerRef.current)
+    setWakeArmed(false)
+    setVoiceState('idle')
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onend = null
+        recognitionRef.current.stop()
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null
+    }
+  }, [])
+
+  const startWakeListener = useCallback(
+    (showToastOnFail = false) => {
+      const SpeechRec = getSpeechRecognitionCtor()
+      if (!SpeechRec) {
+        if (showToastOnFail) {
+          showNotice('Voice recognition not supported in this browser (try Chrome or Edge)')
+        }
+        return
+      }
+      if (recognitionRef.current) return
+
+      wakeArmedRef.current = true
+
+      const rec = new SpeechRec()
+      // Prefer browser English locale; automatically fall back to en-US if a locale triggers a network error
+      const browserLang = navigator.language || ''
+      rec.lang = forceUsLangRef.current
+        ? 'en-US'
+        : /^en/i.test(browserLang)
+          ? browserLang
+          : 'en-US'
+      rec.continuous = true
+      rec.interimResults = true
+      rec.maxAlternatives = 3
+      recognitionRef.current = rec
+
+      let interimExecTimer = null
+
+      const scheduleCommand = (commandText, fullHeard, delayMs = 680) => {
+        window.clearTimeout(interimExecTimer)
+        interimExecTimer = window.setTimeout(() => {
+          if (speakingRef.current) return
+          const cleaned = commandText.trim()
+          if (!cleaned) return
+          runSpokenCommand(cleaned, fullHeard)
+        }, delayMs)
+      }
+
+      rec.onstart = () => {
+        netRetryRef.current = 0
+        setSpeechBlocked(false)
+        setWakeArmed(true)
+      }
+
+      // Also check whether speech happened in the combined interim execution helper
+      rec.onresult = (event) => {
+        // Ignore JARVIS's own spoken output to prevent echo loops
+        if (speakingRef.current) return
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const result = event.results[i]
+          // Inspect all alternatives (helps when Chrome ranks "Jarvis" as #2 alternative!)
+          let bestTranscript = (result[0]?.transcript || '').trim()
+          let wakeHit = null
+          for (let a = 0; a < result.length; a++) {
+            const alt = (result[a]?.transcript || '').trim()
+            const check = extractWakeCommand(alt)
+            if (check.matched) {
+              bestTranscript = alt
+              wakeHit = check
+              break
+            }
+          }
+          if (!bestTranscript) continue
+
+          // Case A: Already woke up by "Hey Jarvis" -> waiting for command!
+          if (awaitingCommandRef.current) {
+            setVoiceHud({ heard: bestTranscript, reply: null })
+            const stripped = wakeHit ? wakeHit.command : bestTranscript
+            if (stripped.trim()) {
+              if (result.isFinal) {
+                window.clearTimeout(interimExecTimer)
+                runSpokenCommand(stripped.trim(), bestTranscript)
+              } else {
+                // Fast Siri-like response after brief pause even before Chrome flips isFinal
+                scheduleCommand(stripped.trim(), bestTranscript, 720)
+              }
+            }
+            continue
+          }
+
+          // Case B: Passive standby -> listen silently for "Hey Jarvis"
+          if (wakeHit?.matched) {
+            if (wakeHit.command && wakeHit.command.length >= 2) {
+              setVoiceState('listening')
+              setVoiceHud({ heard: bestTranscript, reply: null })
+              if (result.isFinal) {
+                window.clearTimeout(interimExecTimer)
+                playWakeChime()
+                runSpokenCommand(wakeHit.command, bestTranscript)
+              } else {
+                // Trigger smoothly after ~750ms pause even if Chrome delays isFinal
+                scheduleCommand(wakeHit.command, bestTranscript, 760)
+              }
+            } else if (result.isFinal) {
+              // Two-step Siri style: "Hey Jarvis" -> chime -> wait 7s for command
+              window.clearTimeout(interimExecTimer)
+              playWakeChime()
+              awaitingCommandRef.current = true
+              setVoiceState('listening')
+              setVoiceHud({ heard: 'Hey Jarvis', reply: 'Listening… say a command' })
+              window.clearTimeout(awaitTimerRef.current)
+              awaitTimerRef.current = window.setTimeout(() => {
+                awaitingCommandRef.current = false
+                setVoiceState('idle')
+                setVoiceHud(null)
+              }, 7000)
+            } else {
+              setVoiceState('listening')
+              setVoiceHud({ heard: bestTranscript, reply: null })
+            }
+          }
+        }
+      }
+
+      rec.onerror = (err) => {
+        if (err.error === 'not-allowed' || err.error === 'service-not-allowed') {
+          userPausedRef.current = true
+          stopWakeListener()
+          if (showToastOnFail) {
+            showNotice('Microphone access denied — allow mic in browser address bar')
+          }
+          return
+        }
+        if (err.error === 'audio-capture') {
+          userPausedRef.current = true
+          stopWakeListener()
+          showNotice('No microphone detected — check your audio input device')
+          return
+        }
+        if (err.error === 'network') {
+          netRetryRef.current += 1
+          // First retry falls back to en-US (some locales trigger network errors on Chrome)
+          if (netRetryRef.current === 1 && !forceUsLangRef.current) {
+            forceUsLangRef.current = true
+            return
+          }
+          // After 2 failed attempts (e.g., embedded browser/Brave/offline blocking cloud STT),
+          // stop spamming retries cleanly and keep typed/local command bar working.
+          if (netRetryRef.current >= 2) {
+            userPausedRef.current = true
+            setSpeechBlocked(true)
+            stopWakeListener()
+            setVoiceHud({
+              heard: 'Speech server unreachable',
+              reply: 'Open in Chrome/Edge (with internet) for mic, or type commands in Search/AI bar.',
+            })
+            window.clearTimeout(window.__jarvisHudTimer)
+            window.__jarvisHudTimer = window.setTimeout(() => setVoiceHud(null), 6000)
+          }
+        }
+      }
+
+      rec.onend = () => {
+        window.clearTimeout(interimExecTimer)
+        recognitionRef.current = null
+        if (!wakeArmedRef.current || userPausedRef.current) return
+        // Back off gently on network retries instead of hammering Chrome's speech server
+        const delay = netRetryRef.current > 0 ? 1800 : 350
+        window.clearTimeout(restartTimerRef.current)
+        restartTimerRef.current = window.setTimeout(() => {
+          if (wakeArmedRef.current && !userPausedRef.current && !recognitionRef.current) {
+            startWakeListener(false)
+          }
+        }, delay)
+      }
+
+      try {
+        rec.start()
+      } catch {
+        recognitionRef.current = null
+        setWakeArmed(false)
+        wakeArmedRef.current = false
+      }
+    },
+    [runSpokenCommand, stopWakeListener]
+  )
+
+  const handleToggleVoice = useCallback(() => {
+    if (!getSpeechRecognitionCtor()) {
+      showNotice('Voice recognition not supported in this browser (try Chrome or Edge)')
+      return
+    }
+    if (wakeArmedRef.current) {
+      userPausedRef.current = true
+      stopSpeaking()
+      stopWakeListener()
+      setVoiceHud(null)
+      showNotice('Hands-free "Hey Jarvis" paused')
+    } else {
+      userPausedRef.current = false
+      netRetryRef.current = 0
+      setSpeechBlocked(false)
+      startWakeListener(true)
+      playWakeChime()
+      showNotice('Hands-free active — say "Hey Jarvis..." anytime')
+    }
+  }, [startWakeListener, stopWakeListener])
+
+  // Auto-arm "Hey Jarvis" on load if mic permission is already granted;
+  // otherwise silently arm on the user's very first interaction anywhere on the page!
+  useEffect(() => {
+    if (!voiceSupported) return
+    let cancelled = false
+
+    const tryAutoArm = () => {
+      if (cancelled || userPausedRef.current || wakeArmedRef.current) return
+      startWakeListener(false)
+    }
+
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'microphone' })
+        .then((status) => {
+          if (cancelled) return
+          if (status.state === 'granted') {
+            tryAutoArm()
+          }
+        })
+        .catch(() => {})
+    }
+
+    const onFirstGesture = (e) => {
+      if (e.target?.closest?.('[data-voice-toggle]')) return
+      if (userPausedRef.current || wakeArmedRef.current) return
+      startWakeListener(false)
+    }
+    window.addEventListener('pointerdown', onFirstGesture, { once: true })
+    return () => {
+      cancelled = true
+      window.removeEventListener('pointerdown', onFirstGesture)
+    }
+  }, [voiceSupported, startWakeListener])
+
+  // Keyboard shortcut: press M outside inputs to toggle hands-free "Hey Jarvis"
+  useEffect(() => {
+    const onKey = (e) => {
+      const tag = e.target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key.toLowerCase() === 'm') {
+        e.preventDefault()
+        handleToggleVoice()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [handleToggleVoice])
+
+  // Clean up speech recognition & synthesis on unmount
+  useEffect(() => {
+    return () => {
+      stopWakeListener()
+      stopSpeaking()
+    }
+  }, [stopWakeListener])
+
+  const activeFilterCount =
+    (filterStatus !== 'all' ? 1 : 0) + (filterDifficulty !== 'all' ? 1 : 0)
+
+  return (
+    <div
+      className={`dashboard-canvas select-none ${theme === 'midnight' ? 'theme-midnight' : ''}`}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) closeTopPopovers()
+      }}
+    >
+      <div className="dashboard-vignette" />
+
+      {/* Top Navigation Bar */}
+      <header className="absolute top-0 left-0 right-0 z-40 h-[66px] px-5 flex items-center justify-between pointer-events-none">
+        <div className="flex items-center gap-3.5 pointer-events-auto">
+          <button
+            type="button"
+            aria-label="Open DSA topics drawer"
+            onClick={() => {
+              closeTopPopovers()
+              setNavOpen(true)
+            }}
+            className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#A9B8BA] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+          >
+            <HamburgerIcon className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSelectRootNode}
+            className="flex items-center gap-2.5 text-left cursor-pointer"
+            title="View overall DSA roadmap summary"
+          >
+            <BrandLogoIcon className="w-[30px] h-[30px]" />
+            <span className="text-[14.5px] font-semibold text-[#F0E9DC] tracking-[0.01em] leading-none">
+              DSA Roadmap
+            </span>
+          </button>
+        </div>
+
+        {/* Centered Toolbar Controls */}
+        <nav
+          aria-label="Graph toolbar"
+          className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2 pointer-events-auto"
+        >
+          <div className="toolbar-capsule rounded-[9px] p-[2px] flex items-center gap-[2px]">
+            <ToolbarButton
+              grouped
+              active={viewMode === 'network'}
+              title="Curved arc layout"
+              onClick={() => {
+                setViewMode('network')
+                showNotice('Curved arc layout active')
+              }}
+            >
+              <GraphNodesIcon className="w-[17px] h-[17px]" />
+            </ToolbarButton>
+            <ToolbarButton
+              grouped
+              active={viewMode === 'hierarchy'}
+              title="Structured hierarchy layout"
+              onClick={() => {
+                setViewMode('hierarchy')
+                showNotice('Hierarchy layout active')
+              }}
+            >
+              <HierarchyIcon className="w-[17px] h-[17px]" />
+            </ToolbarButton>
+          </div>
+
+          <div className="toolbar-capsule rounded-[9px] p-[2px] flex items-center">
+            <ToolbarButton
+              grouped
+              title="Zoom in"
+              onClick={() => setZoom((z) => Math.min(1.24, Number((z + 0.08).toFixed(2))))}
+            >
+              <PlusIcon className="w-[16px] h-[16px]" />
+            </ToolbarButton>
+            <div className="w-[1px] h-[18px] bg-[#3E777A]/30 mx-[1px]" />
+            <ToolbarButton
+              grouped
+              title="Zoom out"
+              onClick={() => setZoom((z) => Math.max(0.76, Number((z - 0.08).toFixed(2))))}
+            >
+              <MinusIcon className="w-[16px] h-[16px]" />
+            </ToolbarButton>
+          </div>
+
+          {/* Filter Popover */}
+          <div className="relative">
+            <ToolbarButton
+              badge={activeFilterCount > 0 ? activeFilterCount : undefined}
+              active={filterPopoverOpen || activeFilterCount > 0}
+              title="Filter questions by status or difficulty"
+              onClick={() => {
+                setFilterPopoverOpen((o) => !o)
+                setSortPopoverOpen(false)
+                setProfileMenuOpen(false)
+              }}
+            >
+              <FilterFunnelIcon className="w-[16px] h-[16px]" />
+            </ToolbarButton>
+
+            {filterPopoverOpen && (
+              <div className="absolute top-[46px] left-1/2 -translate-x-1/2 w-[230px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/42 p-3 shadow-2xl space-y-2.5 z-50">
+                <div className="text-[10.5px] font-medium text-[#D7E6E7]">Progress Status</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'not_started', label: 'Not Started' },
+                    { id: 'in_progress', label: 'In Progress' },
+                    { id: 'completed', label: 'Completed' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setFilterStatus(opt.id)}
+                      className={[
+                        'px-2 py-1 rounded-[6px] text-[10px] cursor-pointer border transition-colors',
+                        filterStatus === opt.id
+                          ? 'bg-[#1D3539] border-[#DFD5B7]/50 text-[#F4ECE0]'
+                          : 'bg-white/[0.03] border-white/[0.08] text-[#A4B8BB] hover:text-white',
+                      ].join(' ')}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="text-[10.5px] font-medium text-[#D7E6E7] pt-1">Difficulty</div>
+                <div className="grid grid-cols-4 gap-1">
+                  {['all', 'Easy', 'Medium', 'Hard'].map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setFilterDifficulty(opt)}
+                      className={[
+                        'px-1.5 py-1 rounded-[6px] text-[9.5px] cursor-pointer border transition-colors',
+                        filterDifficulty === opt
+                          ? 'bg-[#1D3539] border-[#DFD5B7]/50 text-[#F4ECE0]'
+                          : 'bg-white/[0.03] border-white/[0.08] text-[#A4B8BB] hover:text-white',
+                      ].join(' ')}
+                    >
+                      {opt === 'all' ? 'All' : opt}
+                    </button>
+                  ))}
+                </div>
+
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterStatus('all')
+                      setFilterDifficulty('all')
+                    }}
+                    className="w-full py-1 rounded-[6px] text-[10px] text-[#9CC7C6] hover:bg-white/[0.06] cursor-pointer"
+                  >
+                    Clear Filters
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Sort Popover */}
+          <div className="relative">
+            <ToolbarButton
+              badge={sortMode !== 'default' ? 1 : undefined}
+              active={sortPopoverOpen || sortMode !== 'default'}
+              title="Sort expanded questions"
+              onClick={() => {
+                setSortPopoverOpen((o) => !o)
+                setFilterPopoverOpen(false)
+                setProfileMenuOpen(false)
+              }}
+            >
+              <SortDownIcon className="w-[16px] h-[16px]" />
+            </ToolbarButton>
+
+            {sortPopoverOpen && (
+              <div className="absolute top-[46px] left-1/2 -translate-x-1/2 w-[186px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/42 p-1.5 shadow-2xl z-50 space-y-0.5">
+                {[
+                  { id: 'default', label: 'Roadmap order' },
+                  { id: 'diff-asc', label: 'Difficulty: Easy → Hard' },
+                  { id: 'diff-desc', label: 'Difficulty: Hard → Easy' },
+                  { id: 'status', label: 'Progress status' },
+                  { id: 'name-asc', label: 'Name: A → Z' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setSortMode(opt.id)
+                      setSortPopoverOpen(false)
+                      showNotice(`Sorted: ${opt.label}`)
+                    }}
+                    className={[
+                      'w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] cursor-pointer transition-colors',
+                      sortMode === opt.id
+                        ? 'bg-[#1D3539] text-[#F4ECE0]'
+                        : 'text-[#B2C5C8] hover:bg-white/[0.06] hover:text-white',
+                    ].join(' ')}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Progress Report Brief */}
+          <ToolbarButton
+            title="Export DSA progress brief"
+            onClick={() => {
+              closeTopPopovers()
+              setBriefModalOpen(true)
+            }}
+          >
+            <DocumentSparkleIcon className="w-[16px] h-[16px]" />
+          </ToolbarButton>
+        </nav>
+
+        {/* Upper-Right Utility Controls */}
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => {
+              closeTopPopovers()
+              setPlanModalOpen(true)
+            }}
+            className="new-sim-btn h-[32px] px-3.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium text-[#E9EFEF] transition-colors cursor-pointer"
+          >
+            <PlusIcon className="w-[13px] h-[13px] text-[#DCE6E6]" />
+            <span>Study Plan</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Switch theme mode"
+            title="Switch Obsidian Teal / Midnight Slate"
+            onClick={() => {
+              const next = theme === 'teal' ? 'midnight' : 'teal'
+              setTheme(next)
+              showNotice(next === 'teal' ? 'Obsidian Teal theme' : 'Midnight Slate theme')
+            }}
+            className="w-[32px] h-[32px] rounded-[8px] bg-[#0B1214]/85 border border-white/[0.08] hover:border-[#D9C5A0]/45 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <MoonCircleIcon className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Search DSA topics and questions"
+            onClick={() => {
+              closeTopPopovers()
+              setSearchOpen(true)
+            }}
+            className="w-[32px] h-[32px] rounded-[8px] bg-[#0B1214]/85 border border-white/[0.08] hover:border-[#78B2B4]/45 text-[#CBD6D8] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <SearchIcon className="w-[15px] h-[15px]" />
+          </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="User profile menu"
+              onClick={() => {
+                setProfileMenuOpen((o) => !o)
+                setFilterPopoverOpen(false)
+                setSortPopoverOpen(false)
+              }}
+              className="h-[32px] pl-[5px] pr-2 rounded-[9px] bg-[#0B1214]/85 border border-white/[0.08] hover:border-white/[0.22] flex items-center gap-1.5 transition-colors cursor-pointer text-[#B8C4C6] hover:text-white"
+            >
+              <span className="w-[22px] h-[22px] rounded-full bg-white/[0.06] border border-white/[0.14] flex items-center justify-center">
+                <svg className="w-[12.5px] h-[12.5px]" viewBox="0 0 16 16" fill="none">
+                  <circle cx="8" cy="5.5" r="2.6" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M3 13.4C3.7 10.9 5.6 9.6 8 9.6C10.4 9.6 12.3 10.9 13 13.4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                </svg>
+              </span>
+              <ChevronDownIcon className="w-[11px] h-[11px]" />
+            </button>
+
+            {profileMenuOpen && (
+              <div className="absolute top-[40px] right-0 w-[215px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/42 p-2 shadow-2xl z-50">
+                <div className="px-2.5 py-2 border-b border-white/[0.08] mb-1.5">
+                  <div className="text-[12px] font-medium text-[#EEF4F5]">DSA Learner</div>
+                  <div className="text-[10px] text-[#86A0A4]">
+                    {globalStats.completed}/{globalStats.total} solved ({globalStats.pct}%)
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false)
+                    setBriefModalOpen(true)
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#C8D9DB] hover:bg-white/[0.06] cursor-pointer"
+                >
+                  Progress Brief
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportJSON}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#C8D9DB] hover:bg-white/[0.06] cursor-pointer"
+                >
+                  Export Progress JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetProgress}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#E89B95] hover:bg-white/[0.06] cursor-pointer"
+                >
+                  Reset All Progress
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Policy/DSA Graph: spans full width when collapsed so JARVIS sits dead-center on screen! */}
+      <main
+        className={[
+          'absolute top-0 bottom-0 left-0 z-10 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          roadmapExpanded ? 'right-[33.2%]' : 'right-0',
+        ].join(' ')}
+        onMouseDown={closeTopPopovers}
+      >
+        <PolicyGraph
+          expanded={roadmapExpanded}
+          selectedCategoryId={selectedCategoryId}
+          onSelectCategory={handleSelectCategory}
+          selectedQuestionId={selectedQuestionId}
+          onSelectQuestion={handleSelectQuestion}
+          onSelectRootNode={handleSelectRootNode}
+          progressMap={progressMap}
+          onCycleQuestionStatus={handleCycleQuestionStatus}
+          voiceState={voiceState}
+          wakeArmed={wakeArmed}
+          speechBlocked={speechBlocked}
+          voiceSupported={voiceSupported}
+          voiceMuted={voiceMuted}
+          onToggleVoice={handleToggleVoice}
+          onToggleMute={() => {
+            setVoiceMuted((m) => {
+              const next = !m
+              if (next) stopSpeaking()
+              showNotice(next ? 'JARVIS voice muted' : 'JARVIS voice enabled')
+              return next
+            })
+          }}
+          zoom={zoom}
+          viewMode={viewMode}
+          sortMode={sortMode}
+          filterStatus={filterStatus}
+          filterDifficulty={filterDifficulty}
+        />
+
+        {zoom !== 1 && (
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            className="absolute bottom-5 left-6 z-30 px-2.5 py-1 rounded-full bg-[#0C1D20]/90 border border-[#5D999B]/40 text-[10.5px] text-[#DCE9EA] cursor-pointer hover:border-[#DFD5B7]/60"
+          >
+            {Math.round(zoom * 100)}% • Reset
+          </button>
+        )}
+      </main>
+
+      {/* Right Floating Column: hidden until JARVIS orb is clicked, then slides smoothly in! */}
+      <aside
+        aria-hidden={!roadmapExpanded}
+        className={[
+          'absolute top-[56px] bottom-[20px] right-[22px] w-[31.8%] min-w-[390px] max-w-[520px] z-30 flex flex-col gap-[12px] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          roadmapExpanded
+            ? 'opacity-100 translate-x-0 pointer-events-auto'
+            : 'opacity-0 translate-x-10 pointer-events-none',
+        ].join(' ')}
+      >
+        <div className="flex-1 min-h-0">
+          <DetailPanel
+            mode={panelMode}
+            category={selectedCategory}
+            catStats={catStats}
+            globalStats={globalStats}
+            progressMap={progressMap}
+            historyMap={historyMap}
+            question={selectedQuestion}
+            questionStatus={selectedQuestion ? getStatus(progressMap, selectedQuestion.id) : 'not_started'}
+            onSetQuestionStatus={handleSetQuestionStatus}
+            onSelectCategory={handleSelectCategory}
+            onSelectQuestion={handleSelectQuestion}
+            onBackToCategory={() => {
+              setSelectedQuestionId(null)
+              setPanelMode('category')
+            }}
+            onOpenTopicModal={(filter) => {
+              setTopicModalFilter(filter)
+              setTopicModalOpen(true)
+            }}
+            onOpenBriefModal={() => setBriefModalOpen(true)}
+          />
+        </div>
+
+        <div className="relative">
+          {chatOpen && (
+            <div className="absolute bottom-full left-0 right-0 z-40">
+              <AIChatDrawer
+                messages={chatMessages}
+                activeAgent={activeAgent}
+                onClose={() => setChatOpen(false)}
+                onClear={() => setChatMessages([])}
+                onQuickPrompt={handlePromptSubmit}
+              />
+            </div>
+          )}
+
+          <AIInput
+            value={prompt}
+            onChange={setPrompt}
+            onSubmit={handlePromptSubmit}
+            onFocusInput={() => setChatOpen(true)}
+            agents={AI_AGENTS}
+            activeAgent={activeAgent}
+            onSelectAgent={(agent) => {
+              setActiveAgent(agent)
+              setChatOpen(true)
+              showNotice(`Switched to ${agent.name}`)
+            }}
+            sources={sources}
+            onToggleSource={(id) => {
+              setSources((prev) =>
+                prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))
+              )
+            }}
+            onToggleAnalysis={() => setBriefModalOpen(true)}
+            voiceState={voiceState}
+            onToggleVoice={handleToggleVoice}
+          />
+        </div>
+      </aside>
+
+      {/* Modals & Drawers */}
+      <NavigationDrawer
+        open={navOpen}
+        progressMap={progressMap}
+        selectedCategoryId={selectedCategoryId}
+        onSelectCategory={handleSelectCategory}
+        onClose={() => setNavOpen(false)}
+      />
+
+      <CommandSearchModal
+        open={searchOpen}
+        query={searchQuery}
+        onQueryChange={setSearchQuery}
+        results={searchResults}
+        onClose={() => setSearchOpen(false)}
+        onSelect={(item) => {
+          if (item.type === 'category') {
+            handleSelectCategory(item.id)
+          } else {
+            handleSelectQuestion(item.question)
+          }
+          showNotice(`Opened ${item.title}`)
+        }}
+      />
+
+      {topicModalOpen && (
+        <TopicDetailsModal
+          category={selectedCategory}
+          initialFilter={topicModalFilter}
+          progressMap={progressMap}
+          onSetStatus={handleSetQuestionStatus}
+          onSelectQuestion={handleSelectQuestion}
+          onClose={() => setTopicModalOpen(false)}
+        />
+      )}
+
+      {planModalOpen && (
+        <StudyPlanModal
+          globalStats={globalStats}
+          savedPlan={studyPlan}
+          onSavePlan={(plan) => setStudyPlan(plan)}
+          onClose={() => setPlanModalOpen(false)}
+          onSaved={showNotice}
+        />
+      )}
+
+      {briefModalOpen && (
+        <StudyBriefModal
+          progressMap={progressMap}
+          globalStats={globalStats}
+          onClose={() => setBriefModalOpen(false)}
+          onCopied={showNotice}
+        />
+      )}
+
+      {/* Live Voice Transcript & Spoken Reply HUD */}
+      {voiceHud && (
+        <div
+          className={[
+            'fixed bottom-7 z-50 max-w-[440px] px-4 py-2.5 rounded-[14px] bg-[#091520]/94 border shadow-[0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-md transition-all',
+            roadmapExpanded ? 'left-1/3 -translate-x-1/2' : 'left-1/2 -translate-x-1/2',
+            voiceState === 'listening'
+              ? 'border-[#54D0FF]/65'
+              : voiceState === 'speaking'
+                ? 'border-[#5AD6A6]/65'
+                : 'border-[#5D999B]/40',
+          ].join(' ')}
+        >
+          <div className="flex items-center gap-2 text-[11px] text-[#BFE9FA]">
+            <span
+              className={[
+                'w-2 h-2 rounded-full shrink-0',
+                voiceState === 'listening'
+                  ? 'bg-[#54D0FF] animate-pulse'
+                  : voiceState === 'speaking'
+                    ? 'bg-[#5AD6A6] animate-pulse'
+                    : 'bg-[#7BAAB5]',
+              ].join(' ')}
+            />
+            <span className="truncate font-medium">“{voiceHud.heard}”</span>
+          </div>
+          {voiceHud.reply && (
+            <p className="mt-1 text-[10.5px] leading-snug text-[#D8E7EA]">
+              <span className="text-[#69D0CC] font-medium mr-1">JARVIS:</span>
+              {voiceHud.reply}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Subtle Developer Credit */}
+      <div className="fixed bottom-[10px] left-5 z-20 flex items-center gap-1.5 text-[9px] tracking-[0.03em] text-[#66797D]/75 select-none">
+        <span>Developed by</span>
+        <span className="text-[#8EA2A6]/85 font-medium">Pankaj Singh</span>
+        <span className="opacity-45">·</span>
+        <a
+          href="https://instagram.com/pankaj.bagdwal_"
+          target="_blank"
+          rel="noreferrer"
+          className="text-[#8EA2A6]/85 hover:text-[#DFD4B8] transition-colors"
+        >
+          @{/* */}pankaj.bagdwal_
+        </a>
+      </div>
+
+      {toast && (
+        <div className="fixed bottom-9 left-5 z-50 px-3.5 py-2 rounded-[9px] bg-[#0C1D20]/94 border border-[#5D999B]/45 text-[11.5px] text-[#DDE9EA] shadow-xl pointer-events-none">
+          {toast}
+        </div>
+      )}
+    </div>
+  )
+}
