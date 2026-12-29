@@ -41,6 +41,24 @@ export const HISTORY_STORAGE_KEY = 'jarvis-dsa-history-v1'
 export const PREFS_STORAGE_KEY = 'jarvis-dsa-prefs-v1'
 export const CHAT_STORAGE_KEY = 'jarvis-dsa-chat-v1'
 
+export function getScopedStorageKeys(accountId) {
+  if (!accountId || accountId === 'guest') {
+    return {
+      progress: STORAGE_KEY,
+      history: HISTORY_STORAGE_KEY,
+      prefs: PREFS_STORAGE_KEY,
+      chat: CHAT_STORAGE_KEY,
+    }
+  }
+  const prefix = `jarvis-dsa-u:${accountId}`
+  return {
+    progress: `${prefix}:progress-v1`,
+    history: `${prefix}:history-v1`,
+    prefs: `${prefix}:prefs-v1`,
+    chat: `${prefix}:chat-v1`,
+  }
+}
+
 export function loadJsonStorage(key, fallback) {
   try {
     const raw = window.localStorage.getItem(key)

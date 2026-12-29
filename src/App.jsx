@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AccountModal } from './components/AccountModal'
 import { AIChatDrawer } from './components/AIChatDrawer'
 import { AIInput } from './components/AIInput'
 import { DetailPanel } from './components/DetailPanel'
@@ -16,6 +17,7 @@ import {
   SearchIcon,
   SortDownIcon,
 } from './components/Icons'
+import { LoginPage } from './components/LoginPage'
 import {
   CommandSearchModal,
   NavigationDrawer,
@@ -27,22 +29,15 @@ import { PolicyGraph } from './components/PolicyGraph'
 import { ToolbarButton } from './components/ToolbarButton'
 import {
   AI_AGENTS,
-  CHAT_STORAGE_KEY,
   DATA_SOURCES,
   DSA_CATEGORIES,
   getCategoryStats,
   getGlobalStats,
+  getScopedStorageKeys,
   getStatus,
-  HISTORY_STORAGE_KEY,
-  loadHistoryMap,
   loadJsonStorage,
-  loadProgressMap,
-  PREFS_STORAGE_KEY,
   removeJsonStorage,
-  saveHistoryMap,
   saveJsonStorage,
-  saveProgressMap,
-  STORAGE_KEY,
 } from './data/dsaData'
 import {
   executeVoiceCommand,
@@ -59,6 +54,18 @@ import {
   recordEngagementOnce,
   recordVisitAndFetchStats,
 } from './utils/siteStats'
+import {
+  ACCOUNTS_STORAGE_KEY,
+  clearSession,
+  deleteLocalAccount,
+  getAvatarPalette,
+  getInitials,
+  loadAccounts,
+  loadSession,
+  saveSession,
+  SESSION_STORAGE_KEY,
+  verifyLocalSignIn,
+} from './utils/userAuth'
 
 const NEXT_STATUS = {
   not_started: 'in_progress',
@@ -72,31 +79,57 @@ const STATUS_LABEL = {
   completed: 'Completed',
 }
 
-export default function App() {
-  // Load persisted preferences once on mount (never reset on refresh until user resets!)
-  const initialPrefs = useMemo(() => loadJsonStorage(PREFS_STORAGE_KEY, {}), [])
+function DashboardWorkspace({
+  accountId,
+  activeAccount,
+  isGuest,
+  accounts,
+  siteStats,
+  trackEngagement,
+  onAccountUpdated,
+  onOpenAuthPage,
+  onSwitchAccount,
+  onSignOut,
+  onDeleteAccount,
+}) {
+  const storageKeys = useMemo(() => getScopedStorageKeys(accountId), [accountId])
+
+  // Load persisted preferences once on mount (isolated per local account / guest)
+  const initialPrefs = useMemo(() => loadJsonStorage(storageKeys.prefs, {}), [storageKeys.prefs])
 
   // Persistent DSA question progress map + completion date history
-  const [progressMap, setProgressMap] = useState(() => loadProgressMap())
-  const [historyMap, setHistoryMap] = useState(() => loadHistoryMap())
+  const [progressMap, setProgressMap] = useState(() => {
+    const data = loadJsonStorage(storageKeys.progress, {})
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+  })
+  const [historyMap, setHistoryMap] = useState(() => {
+    const data = loadJsonStorage(storageKeys.history, {})
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+  })
 
   useEffect(() => {
-    saveProgressMap(progressMap)
-  }, [progressMap])
+    saveJsonStorage(storageKeys.progress, progressMap)
+  }, [storageKeys.progress, progressMap])
 
   useEffect(() => {
-    saveHistoryMap(historyMap)
-  }, [historyMap])
+    saveJsonStorage(storageKeys.history, historyMap)
+  }, [storageKeys.history, historyMap])
 
   // Sync progress across multiple open tabs automatically
   useEffect(() => {
     const onStorage = (e) => {
-      if (e.key === STORAGE_KEY) setProgressMap(loadProgressMap())
-      if (e.key === HISTORY_STORAGE_KEY) setHistoryMap(loadHistoryMap())
+      if (e.key === storageKeys.progress) {
+        const data = loadJsonStorage(storageKeys.progress, {})
+        setProgressMap(data && typeof data === 'object' && !Array.isArray(data) ? data : {})
+      }
+      if (e.key === storageKeys.history) {
+        const data = loadJsonStorage(storageKeys.history, {})
+        setHistoryMap(data && typeof data === 'object' && !Array.isArray(data) ? data : {})
+      }
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
-  }, [])
+  }, [storageKeys.progress, storageKeys.history])
 
   const stampHistory = (qId, nextStatus) => {
     const now = new Date()
@@ -137,6 +170,7 @@ export default function App() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
 
   // Modals
+  const [accountModalOpen, setAccountModalOpen] = useState(false)
   const [topicModalOpen, setTopicModalOpen] = useState(false)
   const [topicModalFilter, setTopicModalFilter] = useState('all')
   const [planModalOpen, setPlanModalOpen] = useState(false)
@@ -145,7 +179,7 @@ export default function App() {
   // AI Assistant state (chat messages, selected agent, sources persisted across refresh!)
   const [prompt, setPrompt] = useState('')
   const [chatOpen, setChatOpen] = useState(false)
-  const [chatMessages, setChatMessages] = useState(() => loadJsonStorage(CHAT_STORAGE_KEY, []))
+  const [chatMessages, setChatMessages] = useState(() => loadJsonStorage(storageKeys.chat, []))
   const [activeAgent, setActiveAgent] = useState(
     () => AI_AGENTS.find((a) => a.id === initialPrefs.activeAgentId) || AI_AGENTS[0]
   )
@@ -160,29 +194,16 @@ export default function App() {
   })
 
   useEffect(() => {
-    saveJsonStorage(CHAT_STORAGE_KEY, chatMessages.slice(-40))
-  }, [chatMessages])
+    saveJsonStorage(storageKeys.chat, chatMessages.slice(-40))
+  }, [storageKeys.chat, chatMessages])
 
   const [toast, setToast] = useState(null)
 
-  // Live public visitor & engagement stats (production-only increments; localhost read-only)
-  const [siteStats, setSiteStats] = useState(() => getInitialSiteStats())
-
-  useEffect(() => {
-    let active = true
-    recordVisitAndFetchStats().then((stats) => {
-      if (active && stats) setSiteStats(stats)
-    })
-    return () => {
-      active = false
-    }
-  }, [])
-
-  const trackEngagement = useCallback(() => {
-    recordEngagementOnce().then((updated) => {
-      if (updated) setSiteStats(updated)
-    })
-  }, [])
+  const avatarPalette = getAvatarPalette(isGuest ? 'slate' : activeAccount?.avatarColor)
+  const displayInitials = isGuest ? 'G' : getInitials(activeAccount?.name)
+  const displayShortName = isGuest
+    ? 'Guest'
+    : (activeAccount?.name || activeAccount?.username || 'User').split(/\s+/)[0].slice(0, 10)
 
   // Always-on "Hey Jarvis" hands-free voice assistant state
   const [voiceState, setVoiceState] = useState('idle') // 'idle' | 'listening' | 'speaking'
@@ -191,7 +212,7 @@ export default function App() {
 
   // Persist user preferences automatically on every change
   useEffect(() => {
-    saveJsonStorage(PREFS_STORAGE_KEY, {
+    saveJsonStorage(storageKeys.prefs, {
       theme,
       viewMode,
       filterStatus,
@@ -202,7 +223,7 @@ export default function App() {
       activeAgentId: activeAgent?.id,
       enabledSources: sources.filter((s) => s.enabled).map((s) => s.id),
     })
-  }, [theme, viewMode, filterStatus, filterDifficulty, sortMode, voiceMuted, studyPlan, activeAgent, sources])
+  }, [storageKeys.prefs, theme, viewMode, filterStatus, filterDifficulty, sortMode, voiceMuted, studyPlan, activeAgent, sources])
   const [voiceHud, setVoiceHud] = useState(null) // { heard, reply }
   const recognitionRef = useRef(null)
   const voiceCtxRef = useRef(null)
@@ -383,6 +404,7 @@ export default function App() {
   const handleExportJSON = () => {
     const payload = {
       exportedAt: new Date().toISOString(),
+      account: isGuest ? { mode: 'guest' } : { name: activeAccount?.name, username: activeAccount?.username, goal: activeAccount?.goal },
       overall: globalStats,
       progressMap,
     }
@@ -390,7 +412,7 @@ export default function App() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'jarvis-dsa-progress.json'
+    a.download = `jarvis-dsa-progress-${isGuest ? 'guest' : activeAccount?.username || 'user'}.json`
     a.click()
     URL.revokeObjectURL(url)
     setProfileMenuOpen(false)
@@ -398,14 +420,15 @@ export default function App() {
   }
 
   const handleResetProgress = () => {
+    const label = isGuest ? 'Guest' : activeAccount?.name || 'this account'
     const confirmed = window.confirm(
-      'Reset ALL saved DSA progress, history, study plan, and chat history? This cannot be undone.'
+      `Reset ALL saved DSA progress, history, study plan, and chat history for ${label}? This cannot be undone.`
     )
     if (!confirmed) return
-    removeJsonStorage(STORAGE_KEY)
-    removeJsonStorage(HISTORY_STORAGE_KEY)
-    removeJsonStorage(PREFS_STORAGE_KEY)
-    removeJsonStorage(CHAT_STORAGE_KEY)
+    removeJsonStorage(storageKeys.progress)
+    removeJsonStorage(storageKeys.history)
+    removeJsonStorage(storageKeys.prefs)
+    removeJsonStorage(storageKeys.chat)
     setProgressMap({})
     setHistoryMap({})
     setChatMessages([])
@@ -1058,23 +1081,32 @@ export default function App() {
                 setFilterPopoverOpen(false)
                 setSortPopoverOpen(false)
               }}
-              className="h-[32px] pl-[5px] pr-2 rounded-[9px] bg-[#0B1214]/85 border border-white/[0.08] hover:border-white/[0.22] flex items-center gap-1.5 transition-colors cursor-pointer text-[#B8C4C6] hover:text-white"
+              className="h-[32px] pl-[5px] pr-2.5 rounded-[9px] bg-[#0B1214]/85 border border-white/[0.08] hover:border-white/[0.22] flex items-center gap-1.5 transition-colors cursor-pointer text-[#B8C4C6] hover:text-white"
             >
-              <span className="w-[22px] h-[22px] rounded-full bg-white/[0.06] border border-white/[0.14] flex items-center justify-center">
-                <svg className="w-[12.5px] h-[12.5px]" viewBox="0 0 16 16" fill="none">
-                  <circle cx="8" cy="5.5" r="2.6" stroke="currentColor" strokeWidth="1.3" />
-                  <path d="M3 13.4C3.7 10.9 5.6 9.6 8 9.6C10.4 9.6 12.3 10.9 13 13.4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-                </svg>
+              <span
+                className="w-[22px] h-[22px] rounded-full border flex items-center justify-center text-[9.5px] font-semibold"
+                style={{
+                  background: avatarPalette.bg,
+                  borderColor: avatarPalette.border,
+                  color: avatarPalette.text,
+                }}
+              >
+                {displayInitials}
+              </span>
+              <span className="text-[11px] font-medium text-[#DCE6E8] max-w-[72px] truncate hidden sm:inline">
+                {displayShortName}
               </span>
               <ChevronDownIcon className="w-[11px] h-[11px]" />
             </button>
 
             {profileMenuOpen && (
-              <div className="absolute top-[40px] right-0 w-[230px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/42 p-2 shadow-2xl z-50">
+              <div className="absolute top-[40px] right-0 w-[238px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/42 p-2 shadow-2xl z-50">
                 <div className="px-2.5 py-2 border-b border-white/[0.08] mb-1.5">
-                  <div className="text-[12px] font-medium text-[#EEF4F5]">DSA Learner</div>
-                  <div className="text-[10px] text-[#86A0A4]">
-                    {globalStats.completed}/{globalStats.total} solved ({globalStats.pct}%)
+                  <div className="text-[12px] font-medium text-[#EEF4F5] truncate">
+                    {isGuest ? 'Guest Session' : activeAccount?.name}
+                  </div>
+                  <div className="text-[10px] text-[#86A0A4] truncate">
+                    {isGuest ? 'Local guest' : `@${activeAccount?.username}`} · {globalStats.completed}/{globalStats.total} ({globalStats.pct}%)
                   </div>
                 </div>
                 <div className="grid grid-cols-3 gap-1 px-1.5 pb-2 mb-1.5 border-b border-white/[0.08] text-center">
@@ -1101,6 +1133,26 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setProfileMenuOpen(false)
+                    setAccountModalOpen(true)
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#F1EAD9] bg-white/[0.03] hover:bg-white/[0.08] mb-0.5 cursor-pointer"
+                >
+                  {isGuest ? 'User Account / Sign In' : 'User Account & Profile'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false)
+                    onOpenAuthPage(isGuest ? 'signup' : 'signin')
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#C8D9DB] hover:bg-white/[0.06] cursor-pointer"
+                >
+                  {isGuest ? 'Create Local Profile' : 'Switch Account'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false)
                     setBriefModalOpen(true)
                   }}
                   className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#C8D9DB] hover:bg-white/[0.06] cursor-pointer"
@@ -1113,6 +1165,17 @@ export default function App() {
                   className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#C8D9DB] hover:bg-white/[0.06] cursor-pointer"
                 >
                   Export Progress JSON
+                </button>
+                <div className="my-1 border-t border-white/[0.08]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false)
+                    onSignOut()
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#E6D4B0] hover:bg-white/[0.06] cursor-pointer"
+                >
+                  {isGuest ? 'Exit Guest to Login' : activeAccount?.passcodeHash ? 'Lock & Sign Out' : 'Sign Out'}
                 </button>
                 <button
                   type="button"
@@ -1368,11 +1431,154 @@ export default function App() {
         </div>
       </div>
 
+      {accountModalOpen && (
+        <AccountModal
+          activeAccount={activeAccount}
+          isGuest={isGuest}
+          accounts={accounts}
+          globalStats={globalStats}
+          siteStats={siteStats}
+          onClose={() => setAccountModalOpen(false)}
+          onAccountUpdated={onAccountUpdated}
+          onOpenAuthPage={(tab) => onOpenAuthPage(tab)}
+          onSwitchAccount={onSwitchAccount}
+          onExportJSON={handleExportJSON}
+          onSignOut={onSignOut}
+          onDeleteAccount={onDeleteAccount}
+          onNotice={showNotice}
+        />
+      )}
+
       {toast && (
         <div className="fixed bottom-9 left-5 z-50 px-3.5 py-2 rounded-[9px] bg-[#0C1D20]/94 border border-[#5D999B]/45 text-[11.5px] text-[#DDE9EA] shadow-xl pointer-events-none">
           {toast}
         </div>
       )}
     </div>
+  )
+}
+
+export default function App() {
+  const [accounts, setAccounts] = useState(() => loadAccounts())
+  const [session, setSession] = useState(() => loadSession())
+  const [authView, setAuthView] = useState({ tab: 'signin', username: '' })
+  const [siteStats, setSiteStats] = useState(() => getInitialSiteStats())
+
+  useEffect(() => {
+    let active = true
+    recordVisitAndFetchStats().then((stats) => {
+      if (active && stats) setSiteStats(stats)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  // Keep accounts & session synced across open tabs
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === ACCOUNTS_STORAGE_KEY) setAccounts(loadAccounts())
+      if (e.key === SESSION_STORAGE_KEY) setSession(loadSession())
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  const trackEngagement = useCallback(() => {
+    recordEngagementOnce().then((updated) => {
+      if (updated) setSiteStats(updated)
+    })
+  }, [])
+
+  const activeAccount = useMemo(() => {
+    if (!session || session.mode !== 'account') return null
+    return accounts.find((a) => a.id === session.accountId) || null
+  }, [accounts, session])
+
+  const isGuest = session?.mode === 'guest'
+
+  const handleSignedIn = ({ accounts: nextAccounts, session: nextSession }) => {
+    setAccounts(nextAccounts)
+    setSession(nextSession)
+    setAuthView({ tab: 'signin', username: '' })
+    trackEngagement()
+  }
+
+  const handleContinueGuest = () => {
+    const guestSession = { mode: 'guest', accountId: null, enteredAt: new Date().toISOString() }
+    saveSession(guestSession)
+    setSession(guestSession)
+  }
+
+  const handleSignOut = () => {
+    clearSession()
+    setSession(null)
+    setAuthView({ tab: 'signin', username: '' })
+  }
+
+  const handleOpenAuthPage = (tab = 'signin', preselectedUsername = '') => {
+    clearSession()
+    setSession(null)
+    setAuthView({ tab, username: preselectedUsername })
+  }
+
+  const handleSwitchAccount = async (targetAccount) => {
+    if (!targetAccount) return
+    if (targetAccount.passcodeHash) {
+      handleOpenAuthPage('signin', targetAccount.username)
+      return
+    }
+    const res = await verifyLocalSignIn({ username: targetAccount.username, passcode: '' })
+    if (!res.error) {
+      setAccounts(res.accounts)
+      setSession(res.session)
+      trackEngagement()
+    } else {
+      handleOpenAuthPage('signin', targetAccount.username)
+    }
+  }
+
+  const handleDeleteAccount = () => {
+    if (!activeAccount) return
+    const confirmed = window.confirm(
+      `Permanently delete local account "@${activeAccount.username}" and all of its saved progress from this browser?`
+    )
+    if (!confirmed) return
+    const nextAccounts = deleteLocalAccount(activeAccount.id)
+    clearSession()
+    setAccounts(nextAccounts)
+    setSession(null)
+    setAuthView({ tab: 'signin', username: '' })
+  }
+
+  if (!session || (session.mode === 'account' && !activeAccount)) {
+    return (
+      <LoginPage
+        accounts={accounts}
+        siteStats={siteStats}
+        initialTab={authView.tab}
+        preselectedUsername={authView.username}
+        onSignedIn={handleSignedIn}
+        onContinueGuest={handleContinueGuest}
+      />
+    )
+  }
+
+  const workspaceKey = isGuest ? 'guest' : activeAccount.id
+  return (
+    <DashboardWorkspace
+      key={workspaceKey}
+      accountId={workspaceKey}
+      activeAccount={activeAccount}
+      isGuest={isGuest}
+      accounts={accounts}
+      siteStats={siteStats}
+      trackEngagement={trackEngagement}
+      onAccountUpdated={({ accounts: nextAccounts }) => setAccounts(nextAccounts)}
+      onOpenAuthPage={(tab) => handleOpenAuthPage(tab)}
+      onSwitchAccount={handleSwitchAccount}
+      onSignOut={handleSignOut}
+      onDeleteAccount={handleDeleteAccount}
+    />
   )
 }
