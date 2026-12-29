@@ -51,7 +51,7 @@ export function DetailPanel({
           </p>
         </button>
 
-        <div className="right-panel-surface rounded-[20px] px-5 pt-4 pb-4 flex flex-col justify-between flex-1 min-h-0 overflow-hidden">
+        <div className="right-panel-surface rounded-[18px] lg:rounded-[20px] px-3.5 sm:px-5 pt-3.5 sm:pt-4 pb-4 flex flex-col justify-start lg:justify-between gap-2.5 lg:gap-0 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden mobile-scroll">
           {/* Header */}
           <div className="shrink-0">
             <div className="flex items-center justify-between gap-2 mb-2">
@@ -83,7 +83,7 @@ export function DetailPanel({
                       type="button"
                       onClick={() => onSetQuestionStatus(question.id, opt.id)}
                       className={[
-                        'flex-1 px-2 py-1.5 rounded-[7px] border text-[10px] font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer',
+                        'flex-1 px-1.5 sm:px-2 py-1.5 rounded-[7px] border text-[9.5px] sm:text-[10px] font-medium flex items-center justify-center gap-1 sm:gap-1.5 transition-all cursor-pointer whitespace-nowrap',
                         active
                           ? opt.activeCls
                           : 'bg-white/[0.02] border-white/[0.08] text-[#8FA2A6] hover:text-white hover:bg-white/[0.05]',
@@ -260,7 +260,7 @@ export function DetailPanel({
       </button>
 
       {/* Main Tall Floating Panel */}
-      <div className="right-panel-surface rounded-[20px] px-4 pt-3.5 pb-3 flex flex-col justify-between flex-1 min-h-0 overflow-hidden">
+      <div className="right-panel-surface rounded-[18px] lg:rounded-[20px] px-3.5 sm:px-4 pt-3.5 pb-3 flex flex-col justify-start lg:justify-between gap-1.5 lg:gap-0 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden mobile-scroll">
         {/* Top Section */}
         <div className="shrink-0">
           <div className="flex items-center gap-2 mb-1.5">

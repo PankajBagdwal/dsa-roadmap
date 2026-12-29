@@ -33,7 +33,7 @@ export function AIInput({
     <div className="relative shrink-0 w-full">
       {/* Agent Switcher Popover */}
       {agentMenuOpen && (
-        <div className="absolute bottom-[98px] left-2 z-50 w-[235px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/45 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.85)]">
+        <div className="absolute bottom-[98px] left-1 sm:left-2 z-50 w-[235px] max-w-[calc(100vw-40px)] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/45 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.85)]">
           {agents.map((agent) => (
             <button
               key={agent.id}
@@ -58,7 +58,7 @@ export function AIInput({
 
       {/* +3 Connected Data Sources Popover */}
       {sourcesOpen && (
-        <div className="absolute bottom-[98px] left-[92px] z-50 w-[235px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/45 p-2 shadow-[0_18px_48px_rgba(0,0,0,0.85)] space-y-1.5">
+        <div className="absolute bottom-[98px] left-2 sm:left-[92px] z-50 w-[235px] max-w-[calc(100vw-40px)] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/45 p-2 shadow-[0_18px_48px_rgba(0,0,0,0.85)] space-y-1.5">
           <div className="text-[10px] uppercase tracking-[0.06em] text-[#89A3A6] px-1">
             Connected Sources
           </div>
@@ -153,14 +153,15 @@ export function AIInput({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleAnalysis}
-            className="inline-flex items-center gap-1.5 px-2 py-[3px] rounded-full hover:bg-white/[0.08] text-[10.5px] text-[#DAE5E6] transition-colors cursor-pointer"
-          >
-            <RIAnalysisIcon className="w-[13px] h-[13px]" />
-            <span>Progress Brief</span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleAnalysis}
+              className="inline-flex items-center gap-1.5 px-2 py-[3px] rounded-full hover:bg-white/[0.08] text-[10.5px] text-[#DAE5E6] transition-colors cursor-pointer shrink-0"
+            >
+              <RIAnalysisIcon className="w-[13px] h-[13px]" />
+              <span className="hidden sm:inline">Progress Brief</span>
+              <span className="inline sm:hidden">Brief</span>
+            </button>
         </div>
       </form>
     </div>

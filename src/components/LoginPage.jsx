@@ -124,14 +124,16 @@ export function LoginPage({
   }
 
   return (
-    <div className={`dashboard-canvas select-none ${theme === 'midnight' ? 'theme-midnight' : ''}`}>
-      <div className="dashboard-vignette" />
+    <div
+      className={`dashboard-canvas select-none overflow-y-auto lg:overflow-hidden mobile-scroll ${theme === 'midnight' ? 'theme-midnight' : ''}`}
+    >
+      <div className="dashboard-vignette fixed inset-0 pointer-events-none" />
 
       {/* Top minimal brand bar */}
-      <header className="absolute top-0 left-0 right-0 z-30 h-[66px] px-6 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <BrandLogoIcon className="w-[30px] h-[30px]" />
-          <span className="text-[14.5px] font-semibold text-[#F0E9DC] tracking-[0.01em] leading-none">
+      <header className="relative lg:absolute top-0 left-0 right-0 z-30 h-[58px] lg:h-[66px] px-4 lg:px-6 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2">
+          <BrandLogoIcon className="w-[26px] h-[26px] lg:w-[30px] lg:h-[30px]" />
+          <span className="text-[13.5px] lg:text-[14.5px] font-semibold text-[#F0E9DC] tracking-[0.01em] leading-none">
             DSA Roadmap
           </span>
         </div>
@@ -139,16 +141,39 @@ export function LoginPage({
         <button
           type="button"
           onClick={onContinueGuest}
-          className="h-[32px] px-3.5 rounded-[8px] border border-white/[0.12] bg-[#0B1417]/80 hover:border-[#DFD5B7]/45 text-[11.5px] text-[#DCE6E8] hover:text-white transition-colors cursor-pointer"
+          className="h-[32px] px-3 lg:px-3.5 rounded-[8px] border border-white/[0.12] bg-[#0B1417]/80 hover:border-[#DFD5B7]/45 text-[11px] lg:text-[11.5px] text-[#DCE6E8] hover:text-white transition-colors cursor-pointer shrink-0"
         >
-          Continue as Guest →
+          <span className="hidden sm:inline">Continue as </span>Guest →
         </button>
       </header>
 
       {/* Main split welcome + auth grid */}
-      <main className="relative z-10 h-full w-full flex items-center justify-center px-6 lg:px-14 pt-[60px] pb-[44px]">
-        <div className="w-full max-w-[1080px] grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Left Showcase Column */}
+      <main className="relative z-10 min-h-[calc(100dvh-58px)] lg:h-full w-full flex flex-col lg:flex-row items-center justify-start lg:justify-center px-4 sm:px-6 lg:px-14 pt-2 lg:pt-[60px] pb-6 lg:pb-[44px]">
+        <div className="w-full max-w-[1080px] grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-12 items-center">
+          {/* Compact Mobile Orb Header (visible only below lg so phone users see JARVIS immediately!) */}
+          <div className="flex lg:hidden flex-col items-center text-center pt-1">
+            <div className="flex items-center gap-2.5">
+              <span className="h-[1px] w-5 bg-gradient-to-r from-transparent to-[#6FB7C8]/65" />
+              <span
+                className="text-[15px] font-semibold tracking-[0.32em] pl-[0.32em] text-[#E6F4F7]"
+                style={{ fontFamily: "'Orbitron', sans-serif" }}
+              >
+                JARVIS
+              </span>
+              <span className="h-[1px] w-5 bg-gradient-to-l from-transparent to-[#6FB7C8]/65" />
+            </div>
+            <span className="mt-0.5 text-[7.5px] tracking-[0.34em] pl-[0.34em] text-[#7D9EA6] uppercase">
+              Neural Core
+            </span>
+            <div className="my-1.5 flex items-center justify-center">
+              <JarvisCore size={126} voiceState="idle" />
+            </div>
+            <p className="text-[11.5px] text-[#8CA2A6] max-w-[290px] leading-snug">
+              18 DSA topics · 235 problems · saved locally on this device.
+            </p>
+          </div>
+
+          {/* Desktop Left Showcase Column */}
           <section className="hidden lg:flex lg:col-span-6 flex-col items-center text-center">
             <div className="mb-1 flex flex-col items-center">
               <div className="flex items-center gap-3">
@@ -192,7 +217,7 @@ export function LoginPage({
 
           {/* Right Auth Card */}
           <section className="lg:col-span-6 w-full max-w-[440px] mx-auto">
-            <div className="right-panel-surface rounded-[20px] p-6 max-h-[calc(100vh-116px)] overflow-y-auto no-scrollbar">
+            <div className="right-panel-surface rounded-[18px] lg:rounded-[20px] p-4 sm:p-6 lg:max-h-[calc(100dvh-116px)] lg:overflow-y-auto no-scrollbar">
               <div className="flex items-start justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-[19px] font-medium text-[#EEF4F5] tracking-[-0.015em]">
@@ -524,8 +549,8 @@ export function LoginPage({
         </div>
       </main>
 
-      {/* Bottom-left Credit + Live Site Analytics */}
-      <div className="fixed bottom-[10px] left-5 z-20 flex items-center gap-2 text-[9px] tracking-[0.03em] text-[#66797D]/75 select-none">
+      {/* Bottom-left Credit + Live Site Analytics (flows cleanly under card on phones) */}
+      <div className="relative lg:fixed lg:bottom-[10px] lg:left-5 z-20 mt-4 lg:mt-0 pb-4 lg:pb-0 px-4 lg:px-0 safe-bottom flex flex-wrap items-center justify-center lg:justify-start gap-x-2 gap-y-1 text-[9px] tracking-[0.03em] text-[#66797D]/75 select-none">
         <div className="flex items-center gap-1.5">
           <span>Developed by</span>
           <span className="text-[#8EA2A6]/85 font-medium">Pankaj Singh</span>
@@ -539,7 +564,7 @@ export function LoginPage({
             @{/* */}pankaj.bagdwal_
           </a>
         </div>
-        <span className="opacity-30">|</span>
+        <span className="hidden sm:inline opacity-30">|</span>
         <div
           className="inline-flex items-center gap-1.5 text-[#7F9498]/85 tabular-nums"
           title="Live site analytics (views, unique visitors, and engaged users)"

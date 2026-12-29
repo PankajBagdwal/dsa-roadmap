@@ -13,7 +13,7 @@ function ModalShell({ title, subtitle, onClose, width = 'max-w-[740px]', childre
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[4px] p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[4px] p-3 sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -22,9 +22,9 @@ function ModalShell({ title, subtitle, onClose, width = 'max-w-[740px]', childre
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`right-panel-surface w-full ${width} max-h-[84vh] rounded-[18px] flex flex-col overflow-hidden`}
+        className={`right-panel-surface w-full ${width} max-h-[90dvh] sm:max-h-[84vh] rounded-[16px] sm:rounded-[18px] flex flex-col overflow-hidden`}
       >
-        <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
           <div className="min-w-0">
             <h2 className="text-[16px] font-medium text-[#EEF4F5] truncate">{title}</h2>
             {subtitle && (
@@ -40,7 +40,7 @@ function ModalShell({ title, subtitle, onClose, width = 'max-w-[740px]', childre
             ×
           </button>
         </div>
-        <div className="p-6 overflow-y-auto flex-1">{children}</div>
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 mobile-scroll">{children}</div>
       </div>
     </div>
   )
@@ -353,7 +353,7 @@ export function NavigationDrawer({ open, progressMap, selectedCategoryId, onSele
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="right-panel-surface w-[285px] h-full border-y-0 border-l-0 rounded-r-[18px] p-5 flex flex-col">
+      <div className="right-panel-surface w-[min(290px,86vw)] h-full border-y-0 border-l-0 rounded-r-[18px] p-4 sm:p-5 flex flex-col safe-bottom">
         <div className="flex items-center justify-between mb-4 shrink-0">
           <div className="flex items-center gap-2.5">
             <BrandLogoIcon className="w-[28px] h-[28px]" />
@@ -415,7 +415,7 @@ export function CommandSearchModal({ open, query, onQueryChange, results, onSele
   if (!open) return null
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[90px] bg-black/60 backdrop-blur-[3px] px-4"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[64px] sm:pt-[90px] bg-black/60 backdrop-blur-[3px] px-3 sm:px-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}

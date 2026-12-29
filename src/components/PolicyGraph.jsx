@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
 import { DSA_CATEGORIES, getCategoryStats, getGlobalStats, getStatus } from '../data/dsaData'
+import { formatCompactCount } from '../utils/siteStats'
+import { useIsDesktop } from '../utils/useIsDesktop'
 import { EntityNode } from './EntityNode'
-import { MicIcon, VolumeIcon } from './Icons'
+import { ChevronRightIcon, DsaTopicIcon, MicIcon, VolumeIcon } from './Icons'
 import { JarvisCore } from './JarvisCore'
 import { StatCard } from './StatCard'
 
@@ -56,7 +58,10 @@ export function PolicyGraph({
   sortMode = 'default',
   filterStatus = 'all',
   filterDifficulty = 'all',
+  siteStats = { views: null, visitors: null, engaged: null },
+  onOpenDetailsTab,
 }) {
+  const isDesktop = useIsDesktop()
   const jarvisCx = expanded ? 13.8 : 50
   const jarvisCy = 51.5
 
@@ -151,6 +156,321 @@ export function PolicyGraph({
     const c2x = x2 - 72 - absDy * 0.05
     const c2y = y2 - dy * 0.04
     return `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`
+  }
+
+  // Group the 18 categories into 9 paired rows for the responsive mobile tree view
+  const mobileRows = useMemo(() => {
+    const rows = []
+    for (let i = 0; i < DSA_CATEGORIES.length; i += 2) {
+      rows.push(DSA_CATEGORIES.slice(i, i + 2))
+    }
+    return rows
+  }, [])
+
+  const voicePillEl = (
+    <div className="mt-1 flex items-center gap-1.5 pointer-events-auto">
+      <button
+        type="button"
+        data-voice-toggle="true"
+        onClick={onToggleVoice}
+        title={
+          !voiceSupported
+            ? 'Voice recognition unavailable in this browser'
+            : wakeArmed
+              ? 'Hands-free active — say "Hey Jarvis..." anytime (click to pause)'
+              : 'Enable hands-free "Hey Jarvis" wake word (Hotkey: M)'
+        }
+        className={[
+          'inline-flex items-center gap-1.5 px-2.5 py-[4px] rounded-full text-[9px] font-medium tracking-[0.06em] uppercase transition-all cursor-pointer border',
+          voiceState === 'listening'
+            ? 'bg-[#0F3340]/92 border-[#5BD4FF]/85 text-[#CCF4FF] shadow-[0_0_14px_rgba(72,202,255,0.5)]'
+            : voiceState === 'speaking'
+              ? 'bg-[#103832]/90 border-[#5AD6A6]/75 text-[#B8FCE0] shadow-[0_0_12px_rgba(81,208,154,0.38)]'
+              : wakeArmed
+                ? 'bg-[#0A2230]/86 border-[#4BC2EC]/52 text-[#9EE2FB]'
+                : 'bg-[#0A1624]/82 border-[#52A8D8]/30 text-[#9BC9E2] hover:text-white hover:border-[#6CC4F2]/65',
+        ].join(' ')}
+      >
+        {wakeArmed && voiceState === 'idle' ? (
+          <span className="w-[6px] h-[6px] rounded-full bg-[#4CD4FF] shadow-[0_0_6px_rgba(76,212,255,0.9)] animate-pulse" />
+        ) : (
+          <MicIcon className={`w-[10.5px] h-[10.5px] ${voiceState === 'listening' ? 'animate-pulse' : ''}`} />
+        )}
+        <span>
+          {voiceState === 'listening'
+            ? 'Listening...'
+            : voiceState === 'speaking'
+              ? 'Speaking'
+              : wakeArmed
+                ? 'Hey Jarvis'
+                : speechBlocked
+                  ? 'Retry Voice'
+                  : 'Enable Voice'}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={onToggleMute}
+        title={voiceMuted ? 'Unmute JARVIS voice' : 'Mute JARVIS voice'}
+        aria-label={voiceMuted ? 'Unmute JARVIS voice' : 'Mute JARVIS voice'}
+        className={[
+          'w-[22px] h-[22px] rounded-full flex items-center justify-center border transition-colors cursor-pointer',
+          voiceMuted
+            ? 'bg-white/[0.03] border-white/[0.12] text-[#7D8F94]'
+            : 'bg-[#0A1624]/82 border-[#52A8D8]/30 text-[#9BC9E2] hover:text-white',
+        ].join(' ')}
+      >
+        <VolumeIcon muted={voiceMuted} className="w-[10.5px] h-[10.5px]" />
+      </button>
+    </div>
+  )
+
+  const jarvisTitleEl = (compact = false) => (
+    <div className={`flex flex-col items-center whitespace-nowrap z-20 pointer-events-none select-none ${compact ? 'mb-0.5' : 'mb-[4px]'}`}>
+      <div className="flex items-center gap-2">
+        <span className={`${compact ? 'w-4' : 'w-5'} h-[1px] bg-gradient-to-r from-transparent via-[#49C8FF]/70 to-[#9FE6FF]`} />
+        <span
+          className={`${compact ? 'text-[14px]' : 'text-[16px]'} font-semibold tracking-[0.34em] pl-[0.34em] leading-none bg-clip-text text-transparent`}
+          style={{
+            fontFamily: "'Orbitron', 'Inter', sans-serif",
+            backgroundImage: 'linear-gradient(180deg, #FFFFFF 0%, #D4F4FF 56%, #56C6FF 100%)',
+            filter: 'drop-shadow(0 0 10px rgba(64, 186, 255, 0.55))',
+          }}
+        >
+          JARVIS
+        </span>
+        <span className={`${compact ? 'w-4' : 'w-5'} h-[1px] bg-gradient-to-l from-transparent via-[#49C8FF]/70 to-[#9FE6FF]`} />
+      </div>
+      <span
+        className="mt-[4px] text-[7px] font-medium tracking-[0.42em] pl-[0.42em] text-[#7CC7E8]/85 uppercase leading-none"
+        style={{ fontFamily: "'Orbitron', 'Inter', sans-serif" }}
+      >
+        Neural Core
+      </span>
+    </div>
+  )
+
+  // Dedicated mobile/tablet experience (< 1024px) — mounts only 1 WebGL context!
+  if (!isDesktop) {
+    if (!expanded) {
+      return (
+        <div className="relative w-full h-full flex flex-col items-center justify-center px-4 pb-10">
+          {jarvisTitleEl(false)}
+          <JarvisCore onClick={onSelectRootNode} size={222} voiceState={voiceState} />
+          <div className="flex flex-col items-center gap-[5px] z-20 mt-[-2px]">
+            <div className="pointer-events-none inline-flex items-center gap-[4px] px-[8px] py-[3px] rounded-[4px] bg-[#0B1528]/90 border border-[#56B8FF]/28 text-[9px] leading-none tracking-[0.04em]">
+              <span className="text-[#8EB6D6]">SOLVED</span>
+              <span className="text-[#E6F5FF] font-medium tabular-nums">
+                {globalStats.completed}/{globalStats.total}
+              </span>
+            </div>
+            <span className="pointer-events-none text-[8.5px] text-[#6FA0BF] tracking-[0.08em] uppercase">
+              18 Topics • {globalStats.pct}%
+            </span>
+            {voicePillEl}
+            <span className="pointer-events-none mt-1 text-[8.5px] text-[#77CBEB]/75 tracking-[0.14em] uppercase">
+              Tap orb to open roadmap
+            </span>
+          </div>
+        </div>
+      )
+    }
+
+    const diffBadgeCls = (d) =>
+      d === 'Easy'
+        ? 'bg-[#173E2F]/75 border border-[#51B983]/50 text-[#7DE2AC]'
+        : d === 'Medium'
+          ? 'bg-[#362815]/75 border border-[#D49D4A]/50 text-[#EED096]'
+          : 'bg-[#3A1918]/75 border border-[#D65850]/50 text-[#F1908A]'
+
+    return (
+      <div className="relative w-full h-full overflow-y-auto mobile-scroll no-scrollbar px-3.5 pt-[106px] pb-[92px]">
+        {/* Compact JARVIS Neural Hub */}
+        <div className="flex flex-col items-center mb-1">
+          {jarvisTitleEl(true)}
+          <JarvisCore onClick={onSelectRootNode} size={116} voiceState={voiceState} />
+          <div className="flex items-center gap-2 mt-0.5">
+            <span className="inline-flex items-center gap-1 px-2 py-[2.5px] rounded-[4px] bg-[#0B1528]/90 border border-[#56B8FF]/28 text-[8.5px] text-[#E6F5FF] tabular-nums">
+              <span className="text-[#8EB6D6]">SOLVED</span>
+              {globalStats.completed}/{globalStats.total}
+            </span>
+            <span className="text-[8.5px] text-[#6FA0BF] tracking-[0.06em] uppercase tabular-nums">
+              {globalStats.pct}%
+            </span>
+          </div>
+          {voicePillEl}
+          <span className="mt-1 text-[8px] text-[#759AA6] uppercase tracking-[0.12em]">
+            Tap orb to collapse · Tap a topic to expand
+          </span>
+        </div>
+
+        {/* Vertical glowing connector stem from JARVIS into the 18 topics */}
+        <div className="flex justify-center my-2">
+          <div className="w-[1.5px] h-5 bg-gradient-to-b from-[#49C8FF]/80 via-[#7EC3C4]/45 to-transparent" />
+        </div>
+
+        {/* 18 Topics arranged in crisp 2-column paired tree rows */}
+        <div className="space-y-2 max-w-[600px] mx-auto">
+          {mobileRows.map((pair, rowIdx) => {
+            const selectedInRow = pair.find((c) => c.id === selectedCategoryId) || null
+            const selStats = selectedInRow ? getCategoryStats(selectedInRow, progressMap) : null
+            return (
+              <div key={`mrow-${rowIdx}`} className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  {pair.map((cat) => {
+                    const stats = getCategoryStats(cat, progressMap)
+                    const isSelected = cat.id === selectedCategoryId
+                    const pct = stats.pct
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => onSelectCategory(cat.id)}
+                        className={[
+                          'relative rounded-[10px] px-2.5 py-2.5 text-left transition-all cursor-pointer flex flex-col gap-1.5',
+                          isSelected ? 'stat-card-selected' : 'stat-card-default',
+                        ].join(' ')}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <DsaTopicIcon name={cat.icon} active={isSelected} />
+                            <span
+                              className={`text-[11px] font-medium truncate ${isSelected ? 'text-[#F5EFE0]' : 'text-[#DCE6E8]'}`}
+                            >
+                              {cat.shortName}
+                            </span>
+                          </span>
+                          <span className="text-[9.5px] text-[#95AEB2] tabular-nums shrink-0">
+                            {stats.completed}/{stats.total}
+                          </span>
+                        </div>
+                        <div className="h-[2px] w-full rounded-full bg-white/[0.06] overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: isSelected ? '#DFD5B7' : '#52B888',
+                            }}
+                          />
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Inline Expanding Connected Question Branch right below the tapped topic row */}
+                {selectedInRow && selStats && (
+                  <div className="rounded-[12px] border border-[#DFD5B7]/35 bg-[#081316]/94 p-3 shadow-[0_12px_28px_rgba(0,0,0,0.55)]">
+                    <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/[0.08]">
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-medium text-[#F5EFE0] truncate">
+                          {selectedInRow.name}
+                        </div>
+                        <div className="text-[9.5px] text-[#849DA1] tabular-nums">
+                          {selStats.completed}/{selStats.total} solved · E:{selStats.easy} M:{selStats.medium} H:{selStats.hard}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetailsTab?.()}
+                        className="explore-btn shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-[7px] text-[10px] font-medium text-[#E4EFEF] cursor-pointer"
+                      >
+                        <span>Topic stats</span>
+                        <ChevronRightIcon className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    <div className="relative pl-3 space-y-1.5 max-h-[340px] overflow-y-auto mobile-scroll">
+                      {/* Left branching SVG guide line */}
+                      <div className="absolute left-[3px] top-2 bottom-2 w-[1px] bg-gradient-to-b from-[#DFD5B7]/65 via-[#5CB7B2]/45 to-[#5CB7B2]/15 pointer-events-none" />
+
+                      {expandedQuestions.map((q) => {
+                        const isQSel = q.id === selectedQuestionId
+                        const pal = DOT_PALETTE[q.status] || DOT_PALETTE.not_started
+                        return (
+                          <div
+                            key={`mq-${q.id}`}
+                            className={[
+                              'relative flex items-center gap-2 rounded-[9px] px-2.5 py-2 border transition-colors',
+                              isQSel
+                                ? 'bg-[#1D2D2C] border-[#DFD5B7]/50'
+                                : q.dimmed
+                                  ? 'bg-white/[0.015] border-white/[0.04] opacity-40'
+                                  : 'bg-[#0C191C]/85 border-white/[0.06]',
+                            ].join(' ')}
+                          >
+                            <span className="absolute -left-[9px] top-1/2 w-[9px] h-[1px] bg-[#7EA8AC]/45 pointer-events-none" />
+                            <button
+                              type="button"
+                              aria-label={`Cycle status for ${q.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onCycleQuestionStatus(q.id)
+                              }}
+                              className="w-6 h-6 -ml-1 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              <span
+                                className="w-[8px] h-[8px] rounded-full"
+                                style={{ background: pal.bg, boxShadow: pal.shadow }}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onSelectQuestion(q)}
+                              className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11.5px] font-medium text-[#EBF2F3] truncate">
+                                  {q.name}
+                                </div>
+                                <div className="text-[9.5px] text-[#7F9599] tabular-nums truncate">
+                                  {q.time} · {q.space}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className={`px-1.5 py-[2px] rounded-[4px] text-[8.5px] font-medium ${diffBadgeCls(q.difficulty)}`}>
+                                  {q.difficulty === 'Medium' ? 'Med' : q.difficulty}
+                                </span>
+                                <ChevronRightIcon className="w-3 h-3 text-[#7D9599]" />
+                              </div>
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Inline Developer Credit + Live Site Analytics at end of mobile roadmap */}
+        <div className="mt-6 flex flex-col items-center gap-1 text-[9px] tracking-[0.03em] text-[#6E8286]/80">
+          <div className="flex items-center gap-1.5">
+            <span>Developed by</span>
+            <span className="text-[#9AB0B4] font-medium">Pankaj Singh</span>
+            <span className="opacity-45">·</span>
+            <a
+              href="https://instagram.com/pankaj.bagdwal_"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#9AB0B4] hover:text-[#DFD4B8]"
+            >
+              @{/* */}pankaj.bagdwal_
+            </a>
+          </div>
+          <div className="inline-flex items-center gap-1.5 text-[#7F9498] tabular-nums">
+            <span className="w-[4.5px] h-[4.5px] rounded-full bg-[#52B888]/85" />
+            <span>{formatCompactCount(siteStats.views)} views</span>
+            <span className="opacity-45">·</span>
+            <span>{formatCompactCount(siteStats.visitors)} users</span>
+            <span className="opacity-45">·</span>
+            <span>{formatCompactCount(siteStats.engaged)} engaged</span>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (

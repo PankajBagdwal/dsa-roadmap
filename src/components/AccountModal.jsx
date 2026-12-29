@@ -87,7 +87,7 @@ export function AccountModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[4px] p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[4px] p-3 sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -96,10 +96,10 @@ export function AccountModal({
         role="dialog"
         aria-modal="true"
         aria-label="User Account & Profile"
-        className="right-panel-surface w-full max-w-[680px] max-h-[86vh] rounded-[18px] flex flex-col overflow-hidden"
+        className="right-panel-surface w-full max-w-[680px] max-h-[90dvh] sm:max-h-[86vh] rounded-[16px] sm:rounded-[18px] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-[16px] font-medium text-[#EEF4F5]">User Account</h2>
             <p className="text-[11px] text-[#8DA2A6] mt-0.5">
@@ -116,7 +116,7 @@ export function AccountModal({
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex-1 space-y-5 no-scrollbar">
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4 sm:space-y-5 no-scrollbar mobile-scroll">
           {/* Hero Card */}
           <div className="ri-inset-surface rounded-[14px] p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">

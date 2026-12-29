@@ -54,6 +54,7 @@ import {
   recordEngagementOnce,
   recordVisitAndFetchStats,
 } from './utils/siteStats'
+import { useIsDesktop } from './utils/useIsDesktop'
 import {
   ACCOUNTS_STORAGE_KEY,
   clearSession,
@@ -93,6 +94,8 @@ function DashboardWorkspace({
   onDeleteAccount,
 }) {
   const storageKeys = useMemo(() => getScopedStorageKeys(accountId), [accountId])
+  const isDesktop = useIsDesktop()
+  const [mobileTab, setMobileTab] = useState('roadmap') // 'roadmap' | 'details'
 
   // Load persisted preferences once on mount (isolated per local account / guest)
   const initialPrefs = useMemo(() => loadJsonStorage(storageKeys.prefs, {}), [storageKeys.prefs])
@@ -331,6 +334,7 @@ function DashboardWorkspace({
     setSelectedCategoryId(question.categoryId)
     setSelectedQuestionId(question.id)
     setPanelMode('question')
+    if (!isDesktop) setMobileTab('details')
   }
 
   const handleSelectRootNode = () => {
@@ -341,12 +345,14 @@ function DashboardWorkspace({
       setSelectedCategoryId(null)
       setSelectedQuestionId(null)
       setPanelMode('jarvis')
+      if (!isDesktop) setMobileTab('roadmap')
       showNotice('JARVIS activated — 18 DSA topics expanded')
     } else {
       setRoadmapExpanded(false)
       setSelectedCategoryId(null)
       setSelectedQuestionId(null)
       setPanelMode('jarvis')
+      setMobileTab('roadmap')
       showNotice('Roadmap collapsed to JARVIS core')
     }
   }
@@ -823,8 +829,8 @@ function DashboardWorkspace({
       <div className="dashboard-vignette" />
 
       {/* Top Navigation Bar */}
-      <header className="absolute top-0 left-0 right-0 z-40 h-[66px] px-5 flex items-center justify-between pointer-events-none">
-        <div className="flex items-center gap-3.5 pointer-events-auto">
+      <header className="absolute top-0 left-0 right-0 z-40 h-[56px] lg:h-[66px] px-3 lg:px-5 flex items-center justify-between pointer-events-none">
+        <div className="flex items-center gap-2 lg:gap-3.5 pointer-events-auto min-w-0">
           <button
             type="button"
             aria-label="Open DSA topics drawer"
@@ -832,7 +838,7 @@ function DashboardWorkspace({
               closeTopPopovers()
               setNavOpen(true)
             }}
-            className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#A9B8BA] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[#A9B8BA] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
           >
             <HamburgerIcon className="w-[18px] h-[18px]" />
           </button>
@@ -840,20 +846,20 @@ function DashboardWorkspace({
           <button
             type="button"
             onClick={handleSelectRootNode}
-            className="flex items-center gap-2.5 text-left cursor-pointer"
+            className="flex items-center gap-2 lg:gap-2.5 text-left cursor-pointer min-w-0"
             title="View overall DSA roadmap summary"
           >
-            <BrandLogoIcon className="w-[30px] h-[30px]" />
-            <span className="text-[14.5px] font-semibold text-[#F0E9DC] tracking-[0.01em] leading-none">
+            <BrandLogoIcon className="w-[26px] h-[26px] lg:w-[30px] lg:h-[30px] shrink-0" />
+            <span className="text-[13.5px] lg:text-[14.5px] font-semibold text-[#F0E9DC] tracking-[0.01em] leading-none truncate">
               DSA Roadmap
             </span>
           </button>
         </div>
 
-        {/* Centered Toolbar Controls */}
+        {/* Centered Toolbar Controls (Desktop lg+) */}
         <nav
           aria-label="Graph toolbar"
-          className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2 pointer-events-auto"
+          className="hidden lg:flex absolute left-1/2 -translate-x-1/2 items-center gap-2 pointer-events-auto"
         >
           <div className="toolbar-capsule rounded-[9px] p-[2px] flex items-center gap-[2px]">
             <ToolbarButton
@@ -1033,14 +1039,14 @@ function DashboardWorkspace({
         </nav>
 
         {/* Upper-Right Utility Controls */}
-        <div className="flex items-center gap-2 pointer-events-auto">
+        <div className="flex items-center gap-1.5 lg:gap-2 pointer-events-auto shrink-0">
           <button
             type="button"
             onClick={() => {
               closeTopPopovers()
               setPlanModalOpen(true)
             }}
-            className="new-sim-btn h-[32px] px-3.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-medium text-[#E9EFEF] transition-colors cursor-pointer"
+            className="hidden lg:flex new-sim-btn h-[32px] px-3.5 rounded-[8px] items-center gap-1.5 text-[11.5px] font-medium text-[#E9EFEF] transition-colors cursor-pointer"
           >
             <PlusIcon className="w-[13px] h-[13px] text-[#DCE6E6]" />
             <span>Study Plan</span>
@@ -1081,7 +1087,7 @@ function DashboardWorkspace({
                 setFilterPopoverOpen(false)
                 setSortPopoverOpen(false)
               }}
-              className="h-[32px] pl-[5px] pr-2.5 rounded-[9px] bg-[#0B1214]/85 border border-white/[0.08] hover:border-white/[0.22] flex items-center gap-1.5 transition-colors cursor-pointer text-[#B8C4C6] hover:text-white"
+              className="h-[32px] pl-[5px] pr-2 lg:pr-2.5 rounded-[9px] bg-[#0B1214]/85 border border-white/[0.08] hover:border-white/[0.22] flex items-center gap-1.5 transition-colors cursor-pointer text-[#B8C4C6] hover:text-white"
             >
               <span
                 className="w-[22px] h-[22px] rounded-full border flex items-center justify-center text-[9.5px] font-semibold"
@@ -1190,11 +1196,180 @@ function DashboardWorkspace({
         </div>
       </header>
 
+      {/* Mobile Quick Toolbar Strip (< lg when expanded) */}
+      {!isDesktop && roadmapExpanded && (
+        <div className="fixed top-[56px] left-3 right-3 z-30 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
+          <button
+            type="button"
+            onClick={() => {
+              closeTopPopovers()
+              setPlanModalOpen(true)
+            }}
+            className="new-sim-btn shrink-0 h-[30px] px-2.5 rounded-[8px] flex items-center gap-1 text-[10.5px] font-medium text-[#E9EFEF] cursor-pointer"
+          >
+            <PlusIcon className="w-[12px] h-[12px]" />
+            <span>Study Plan</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFilterPopoverOpen((o) => !o)
+              setSortPopoverOpen(false)
+              setProfileMenuOpen(false)
+            }}
+            className={[
+              'shrink-0 h-[30px] px-2.5 rounded-[8px] flex items-center gap-1 text-[10.5px] border cursor-pointer',
+              filterPopoverOpen || activeFilterCount > 0
+                ? 'bg-[#1D3539] border-[#DFD5B7]/50 text-[#F4ECE0]'
+                : 'bg-[#08191C]/90 border-[#387A7E]/38 text-[#CFE0E2]',
+            ].join(' ')}
+          >
+            <FilterFunnelIcon className="w-[12px] h-[12px]" />
+            <span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSortPopoverOpen((o) => !o)
+              setFilterPopoverOpen(false)
+              setProfileMenuOpen(false)
+            }}
+            className={[
+              'shrink-0 h-[30px] px-2.5 rounded-[8px] flex items-center gap-1 text-[10.5px] border cursor-pointer',
+              sortPopoverOpen || sortMode !== 'default'
+                ? 'bg-[#1D3539] border-[#DFD5B7]/50 text-[#F4ECE0]'
+                : 'bg-[#08191C]/90 border-[#387A7E]/38 text-[#CFE0E2]',
+            ].join(' ')}
+          >
+            <SortDownIcon className="w-[12px] h-[12px]" />
+            <span>Sort</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              closeTopPopovers()
+              setBriefModalOpen(true)
+            }}
+            className="shrink-0 h-[30px] px-2.5 rounded-[8px] flex items-center gap-1 text-[10.5px] border bg-[#08191C]/90 border-[#387A7E]/38 text-[#CFE0E2] cursor-pointer"
+          >
+            <DocumentSparkleIcon className="w-[12px] h-[12px]" />
+            <span>Brief</span>
+          </button>
+        </div>
+      )}
+
+      {/* Mobile Filter & Sort Popovers */}
+      {!isDesktop && filterPopoverOpen && (
+        <div className="fixed top-[98px] left-3 right-3 z-50 rounded-[12px] bg-[#0B171A] border border-[#5B9598]/45 p-3 shadow-2xl space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-[#D7E6E7]">Progress Status</span>
+            <button
+              type="button"
+              onClick={() => setFilterPopoverOpen(false)}
+              className="text-[10px] text-[#8FA8AC] px-1.5 py-0.5 cursor-pointer"
+            >
+              Done
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'not_started', label: 'Not Started' },
+              { id: 'in_progress', label: 'In Progress' },
+              { id: 'completed', label: 'Completed' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setFilterStatus(opt.id)}
+                className={[
+                  'px-2.5 py-1.5 rounded-[7px] text-[11px] cursor-pointer border transition-colors',
+                  filterStatus === opt.id
+                    ? 'bg-[#1D3539] border-[#DFD5B7]/50 text-[#F4ECE0]'
+                    : 'bg-white/[0.03] border-white/[0.08] text-[#A4B8BB]',
+                ].join(' ')}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="text-[11px] font-medium text-[#D7E6E7] pt-0.5">Difficulty</div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {['all', 'Easy', 'Medium', 'Hard'].map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => setFilterDifficulty(opt)}
+                className={[
+                  'px-2 py-1.5 rounded-[7px] text-[10.5px] cursor-pointer border transition-colors',
+                  filterDifficulty === opt
+                    ? 'bg-[#1D3539] border-[#DFD5B7]/50 text-[#F4ECE0]'
+                    : 'bg-white/[0.03] border-white/[0.08] text-[#A4B8BB]',
+                ].join(' ')}
+              >
+                {opt === 'all' ? 'All' : opt}
+              </button>
+            ))}
+          </div>
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setFilterStatus('all')
+                setFilterDifficulty('all')
+              }}
+              className="w-full py-1.5 rounded-[7px] text-[11px] text-[#9CC7C6] bg-white/[0.04] cursor-pointer"
+            >
+              Clear Filters
+            </button>
+          )}
+        </div>
+      )}
+
+      {!isDesktop && sortPopoverOpen && (
+        <div className="fixed top-[98px] left-3 right-3 z-50 rounded-[12px] bg-[#0B171A] border border-[#5B9598]/45 p-1.5 shadow-2xl space-y-0.5">
+          {[
+            { id: 'default', label: 'Roadmap order' },
+            { id: 'diff-asc', label: 'Difficulty: Easy → Hard' },
+            { id: 'diff-desc', label: 'Difficulty: Hard → Easy' },
+            { id: 'status', label: 'Progress status' },
+            { id: 'name-asc', label: 'Name: A → Z' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setSortMode(opt.id)
+                setSortPopoverOpen(false)
+                showNotice(`Sorted: ${opt.label}`)
+              }}
+              className={[
+                'w-full px-3 py-2 rounded-[7px] text-left text-[11.5px] cursor-pointer transition-colors',
+                sortMode === opt.id
+                  ? 'bg-[#1D3539] text-[#F4ECE0]'
+                  : 'text-[#B2C5C8] hover:bg-white/[0.06]',
+              ].join(' ')}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Main Policy/DSA Graph: spans full width when collapsed so JARVIS sits dead-center on screen! */}
       <main
         className={[
           'absolute top-0 bottom-0 left-0 z-10 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
-          roadmapExpanded ? 'right-[33.2%]' : 'right-0',
+          isDesktop
+            ? roadmapExpanded
+              ? 'right-[33.2%]'
+              : 'right-0'
+            : roadmapExpanded && mobileTab === 'details'
+              ? 'right-0 opacity-0 pointer-events-none invisible'
+              : 'right-0 opacity-100 visible',
         ].join(' ')}
         onMouseDown={closeTopPopovers}
       >
@@ -1221,14 +1396,16 @@ function DashboardWorkspace({
               return next
             })
           }}
-          zoom={zoom}
+          zoom={isDesktop ? zoom : 1}
           viewMode={viewMode}
           sortMode={sortMode}
           filterStatus={filterStatus}
           filterDifficulty={filterDifficulty}
+          siteStats={siteStats}
+          onOpenDetailsTab={() => setMobileTab('details')}
         />
 
-        {zoom !== 1 && (
+        {isDesktop && zoom !== 1 && (
           <button
             type="button"
             onClick={() => setZoom(1)}
@@ -1239,14 +1416,22 @@ function DashboardWorkspace({
         )}
       </main>
 
-      {/* Right Floating Column: hidden until JARVIS orb is clicked, then slides smoothly in! */}
+      {/* Right Floating Column (Desktop) / Full-Width Sheet (Mobile Details Tab) */}
       <aside
-        aria-hidden={!roadmapExpanded}
+        aria-hidden={!roadmapExpanded || (!isDesktop && mobileTab !== 'details')}
         className={[
-          'absolute top-[56px] bottom-[20px] right-[22px] w-[31.8%] min-w-[390px] max-w-[520px] z-30 flex flex-col gap-[12px] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
-          roadmapExpanded
-            ? 'opacity-100 translate-x-0 pointer-events-auto'
-            : 'opacity-0 translate-x-10 pointer-events-none',
+          'z-30 flex flex-col gap-[10px] lg:gap-[12px] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          isDesktop
+            ? `absolute top-[56px] bottom-[20px] right-[22px] w-[33.5%] xl:w-[31.8%] min-w-[330px] xl:min-w-[390px] max-w-[520px] ${
+                roadmapExpanded
+                  ? 'opacity-100 translate-x-0 pointer-events-auto'
+                  : 'opacity-0 translate-x-10 pointer-events-none'
+              }`
+            : `fixed top-[100px] left-3 right-3 bottom-[68px] ${
+                roadmapExpanded && mobileTab === 'details'
+                  ? 'opacity-100 translate-y-0 pointer-events-auto'
+                  : 'opacity-0 translate-y-6 pointer-events-none invisible'
+              }`,
         ].join(' ')}
       >
         <div className="flex-1 min-h-0">
@@ -1367,12 +1552,54 @@ function DashboardWorkspace({
         />
       )}
 
+      {/* Mobile Bottom View Switcher (< lg when expanded) */}
+      {!isDesktop && roadmapExpanded && (
+        <nav
+          aria-label="Mobile view switcher"
+          className="fixed bottom-2.5 left-3 right-3 z-40 safe-bottom"
+        >
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[14px] bg-[#081316]/95 border border-[#5B9598]/38 shadow-[0_14px_36px_rgba(0,0,0,0.8)] backdrop-blur-md">
+            <button
+              type="button"
+              onClick={() => setMobileTab('roadmap')}
+              className={[
+                'h-[38px] rounded-[10px] text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer',
+                mobileTab === 'roadmap'
+                  ? 'bg-[#1D3539] text-[#F4ECE0] border border-[#DFD5B7]/45'
+                  : 'text-[#8FA5A9] border border-transparent',
+              ].join(' ')}
+            >
+              <GraphNodesIcon className="w-[14px] h-[14px]" />
+              <span>Roadmap</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab('details')}
+              className={[
+                'h-[38px] rounded-[10px] text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer',
+                mobileTab === 'details'
+                  ? 'bg-[#1D3539] text-[#F4ECE0] border border-[#DFD5B7]/45'
+                  : 'text-[#8FA5A9] border border-transparent',
+              ].join(' ')}
+            >
+              <DocumentSparkleIcon className="w-[14px] h-[14px]" />
+              <span>Details & AI</span>
+              {selectedQuestion && mobileTab !== 'details' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#DFD5B7]" />
+              )}
+            </button>
+          </div>
+        </nav>
+      )}
+
       {/* Live Voice Transcript & Spoken Reply HUD */}
       {voiceHud && (
         <div
           className={[
-            'fixed bottom-7 z-50 max-w-[440px] px-4 py-2.5 rounded-[14px] bg-[#091520]/94 border shadow-[0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-md transition-all',
-            roadmapExpanded ? 'left-1/3 -translate-x-1/2' : 'left-1/2 -translate-x-1/2',
+            'fixed z-50 px-4 py-2.5 rounded-[14px] bg-[#091520]/94 border shadow-[0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-md transition-all',
+            isDesktop
+              ? `bottom-7 max-w-[440px] ${roadmapExpanded ? 'left-1/3 -translate-x-1/2' : 'left-1/2 -translate-x-1/2'}`
+              : `${roadmapExpanded ? 'bottom-[74px]' : 'bottom-14'} left-3 right-3`,
             voiceState === 'listening'
               ? 'border-[#54D0FF]/65'
               : voiceState === 'speaking'
@@ -1403,33 +1630,35 @@ function DashboardWorkspace({
       )}
 
       {/* Subtle Developer Credit + Live Visitor & Engagement Counter */}
-      <div className="fixed bottom-[10px] left-5 z-20 flex items-center gap-2 text-[9px] tracking-[0.03em] text-[#66797D]/75 select-none">
-        <div className="flex items-center gap-1.5">
-          <span>Developed by</span>
-          <span className="text-[#8EA2A6]/85 font-medium">Pankaj Singh</span>
-          <span className="opacity-45">·</span>
-          <a
-            href="https://instagram.com/pankaj.bagdwal_"
-            target="_blank"
-            rel="noreferrer"
-            className="text-[#8EA2A6]/85 hover:text-[#DFD4B8] transition-colors"
+      {(isDesktop || !roadmapExpanded) && (
+        <div className="fixed bottom-[10px] left-3 right-3 lg:left-5 lg:right-auto z-20 flex flex-wrap items-center justify-center lg:justify-start gap-x-2 gap-y-0.5 text-[9px] tracking-[0.03em] text-[#66797D]/75 select-none safe-bottom lg:pb-0">
+          <div className="flex items-center gap-1.5">
+            <span>Developed by</span>
+            <span className="text-[#8EA2A6]/85 font-medium">Pankaj Singh</span>
+            <span className="opacity-45">·</span>
+            <a
+              href="https://instagram.com/pankaj.bagdwal_"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#8EA2A6]/85 hover:text-[#DFD4B8] transition-colors"
+            >
+              @{/* */}pankaj.bagdwal_
+            </a>
+          </div>
+          <span className="hidden sm:inline opacity-30">|</span>
+          <div
+            className="inline-flex items-center gap-1.5 text-[#7F9498]/85 tabular-nums"
+            title="Live site analytics (views, unique visitors, and engaged users)"
           >
-            @{/* */}pankaj.bagdwal_
-          </a>
+            <span className="w-[4.5px] h-[4.5px] rounded-full bg-[#52B888]/85" />
+            <span>{formatCompactCount(siteStats.views)} views</span>
+            <span className="opacity-45">·</span>
+            <span>{formatCompactCount(siteStats.visitors)} users</span>
+            <span className="opacity-45">·</span>
+            <span>{formatCompactCount(siteStats.engaged)} engaged</span>
+          </div>
         </div>
-        <span className="opacity-30">|</span>
-        <div
-          className="inline-flex items-center gap-1.5 text-[#7F9498]/85 tabular-nums"
-          title="Live site analytics (views, unique visitors, and engaged users)"
-        >
-          <span className="w-[4.5px] h-[4.5px] rounded-full bg-[#52B888]/85" />
-          <span>{formatCompactCount(siteStats.views)} views</span>
-          <span className="opacity-45">·</span>
-          <span>{formatCompactCount(siteStats.visitors)} users</span>
-          <span className="opacity-45">·</span>
-          <span>{formatCompactCount(siteStats.engaged)} engaged</span>
-        </div>
-      </div>
+      )}
 
       {accountModalOpen && (
         <AccountModal
@@ -1450,7 +1679,14 @@ function DashboardWorkspace({
       )}
 
       {toast && (
-        <div className="fixed bottom-9 left-5 z-50 px-3.5 py-2 rounded-[9px] bg-[#0C1D20]/94 border border-[#5D999B]/45 text-[11.5px] text-[#DDE9EA] shadow-xl pointer-events-none">
+        <div
+          className={[
+            'fixed z-50 px-3.5 py-2 rounded-[9px] bg-[#0C1D20]/94 border border-[#5D999B]/45 text-[11.5px] text-[#DDE9EA] shadow-xl pointer-events-none',
+            isDesktop
+              ? 'bottom-9 left-5'
+              : `${roadmapExpanded ? 'bottom-[74px]' : 'bottom-14'} left-1/2 -translate-x-1/2 whitespace-nowrap max-w-[calc(100vw-24px)] truncate`,
+          ].join(' ')}
+        >
           {toast}
         </div>
       )}
