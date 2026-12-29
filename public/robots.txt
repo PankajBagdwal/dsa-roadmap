@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://pankajbagdwal.github.io/dsa-roadmap/sitemap.xml
