@@ -3,15 +3,15 @@
 
 const API_BASE = 'https://countapi.mileshilliard.com/api/v1'
 const KEYS = {
-  views: 'pankajbagdwal_dsa_roadmap_views_v1',
-  visitors: 'pankajbagdwal_dsa_roadmap_visitors_v1',
-  engaged: 'pankajbagdwal_dsa_roadmap_engaged_v1',
+  views: 'pankajbagdwal_dsa_roadmap_views_v2',
+  visitors: 'pankajbagdwal_dsa_roadmap_visitors_v2',
+  engaged: 'pankajbagdwal_dsa_roadmap_engaged_v2',
 }
 
-const SESSION_VIEW_FLAG = 'jarvis-dsa-session-view-v1'
-const UNIQUE_VISITOR_FLAG = 'jarvis-dsa-unique-visitor-v1'
-const ENGAGED_USER_FLAG = 'jarvis-dsa-engaged-user-v1'
-const STATS_CACHE_KEY = 'jarvis-dsa-site-stats-cache-v1'
+const SESSION_VIEW_FLAG = 'jarvis-dsa-session-view-v2'
+const UNIQUE_VISITOR_FLAG = 'jarvis-dsa-unique-visitor-v2'
+const ENGAGED_USER_FLAG = 'jarvis-dsa-engaged-user-v2'
+const STATS_CACHE_KEY = 'jarvis-dsa-site-stats-cache-v2'
 
 function isLocalHost() {
   if (typeof window === 'undefined') return true
