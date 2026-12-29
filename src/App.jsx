@@ -53,6 +53,12 @@ import {
   speakJarvis,
   stopSpeaking,
 } from './utils/jarvisVoice'
+import {
+  formatCompactCount,
+  getInitialSiteStats,
+  recordEngagementOnce,
+  recordVisitAndFetchStats,
+} from './utils/siteStats'
 
 const NEXT_STATUS = {
   not_started: 'in_progress',
@@ -158,6 +164,25 @@ export default function App() {
   }, [chatMessages])
 
   const [toast, setToast] = useState(null)
+
+  // Live public visitor & engagement stats (production-only increments; localhost read-only)
+  const [siteStats, setSiteStats] = useState(() => getInitialSiteStats())
+
+  useEffect(() => {
+    let active = true
+    recordVisitAndFetchStats().then((stats) => {
+      if (active && stats) setSiteStats(stats)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const trackEngagement = useCallback(() => {
+    recordEngagementOnce().then((updated) => {
+      if (updated) setSiteStats(updated)
+    })
+  }, [])
 
   // Always-on "Hey Jarvis" hands-free voice assistant state
   const [voiceState, setVoiceState] = useState('idle') // 'idle' | 'listening' | 'speaking'
@@ -271,6 +296,7 @@ export default function App() {
 
   const handleSelectCategory = (catId) => {
     closeTopPopovers()
+    trackEngagement()
     setRoadmapExpanded(true)
     setSelectedCategoryId(catId)
     setSelectedQuestionId(null)
@@ -279,6 +305,7 @@ export default function App() {
 
   const handleSelectQuestion = (question) => {
     closeTopPopovers()
+    trackEngagement()
     setRoadmapExpanded(true)
     setSelectedCategoryId(question.categoryId)
     setSelectedQuestionId(question.id)
@@ -287,6 +314,7 @@ export default function App() {
 
   const handleSelectRootNode = () => {
     closeTopPopovers()
+    trackEngagement()
     if (!roadmapExpanded) {
       setRoadmapExpanded(true)
       setSelectedCategoryId(null)
@@ -303,12 +331,14 @@ export default function App() {
   }
 
   const handleSetQuestionStatus = (qId, nextStatus) => {
+    trackEngagement()
     setProgressMap((prev) => ({ ...prev, [qId]: nextStatus }))
     stampHistory(qId, nextStatus)
     showNotice(`Marked as ${STATUS_LABEL[nextStatus]}`)
   }
 
   const handleCycleQuestionStatus = (qId) => {
+    trackEngagement()
     setProgressMap((prev) => {
       const next = NEXT_STATUS[prev[qId] || 'not_started']
       stampHistory(qId, next)
@@ -318,6 +348,7 @@ export default function App() {
   }
 
   const handlePromptSubmit = (text) => {
+    trackEngagement()
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     const userMsg = { id: `u-${Date.now()}`, role: 'user', text, time }
     // Run the same JARVIS command engine for typed commands too (works 100% offline!)
@@ -454,6 +485,7 @@ export default function App() {
 
     awaitingCommandRef.current = false
     window.clearTimeout(awaitTimerRef.current)
+    trackEngagement()
 
     const { reply } = executeVoiceCommand(spokenCommand, voiceCtxRef.current)
     setVoiceHud({ heard: heardLabel || spokenCommand, reply })
@@ -479,7 +511,7 @@ export default function App() {
       window.clearTimeout(window.__jarvisHudTimer)
       window.__jarvisHudTimer = window.setTimeout(() => setVoiceHud(null), 4200)
     }
-  }, [])
+  }, [trackEngagement])
 
   const stopWakeListener = useCallback(() => {
     wakeArmedRef.current = false
@@ -1038,11 +1070,31 @@ export default function App() {
             </button>
 
             {profileMenuOpen && (
-              <div className="absolute top-[40px] right-0 w-[215px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/42 p-2 shadow-2xl z-50">
+              <div className="absolute top-[40px] right-0 w-[230px] rounded-[12px] bg-[#0B171A] border border-[#5B9598]/42 p-2 shadow-2xl z-50">
                 <div className="px-2.5 py-2 border-b border-white/[0.08] mb-1.5">
                   <div className="text-[12px] font-medium text-[#EEF4F5]">DSA Learner</div>
                   <div className="text-[10px] text-[#86A0A4]">
                     {globalStats.completed}/{globalStats.total} solved ({globalStats.pct}%)
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1 px-1.5 pb-2 mb-1.5 border-b border-white/[0.08] text-center">
+                  <div className="rounded-[6px] bg-white/[0.03] py-1">
+                    <div className="text-[11px] font-medium text-[#E9F1F2] tabular-nums">
+                      {formatCompactCount(siteStats.views)}
+                    </div>
+                    <div className="text-[8.5px] text-[#7D9397] uppercase tracking-[0.04em]">Views</div>
+                  </div>
+                  <div className="rounded-[6px] bg-white/[0.03] py-1">
+                    <div className="text-[11px] font-medium text-[#E9F1F2] tabular-nums">
+                      {formatCompactCount(siteStats.visitors)}
+                    </div>
+                    <div className="text-[8.5px] text-[#7D9397] uppercase tracking-[0.04em]">Users</div>
+                  </div>
+                  <div className="rounded-[6px] bg-white/[0.03] py-1">
+                    <div className="text-[11px] font-medium text-[#7ADAB0] tabular-nums">
+                      {formatCompactCount(siteStats.engaged)}
+                    </div>
+                    <div className="text-[8.5px] text-[#7D9397] uppercase tracking-[0.04em]">Engaged</div>
                   </div>
                 </div>
                 <button
@@ -1117,7 +1169,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setZoom(1)}
-            className="absolute bottom-5 left-6 z-30 px-2.5 py-1 rounded-full bg-[#0C1D20]/90 border border-[#5D999B]/40 text-[10.5px] text-[#DCE9EA] cursor-pointer hover:border-[#DFD5B7]/60"
+            className="absolute bottom-8 left-6 z-30 px-2.5 py-1 rounded-full bg-[#0C1D20]/90 border border-[#5D999B]/40 text-[10.5px] text-[#DCE9EA] cursor-pointer hover:border-[#DFD5B7]/60"
           >
             {Math.round(zoom * 100)}% • Reset
           </button>
@@ -1287,19 +1339,33 @@ export default function App() {
         </div>
       )}
 
-      {/* Subtle Developer Credit */}
-      <div className="fixed bottom-[10px] left-5 z-20 flex items-center gap-1.5 text-[9px] tracking-[0.03em] text-[#66797D]/75 select-none">
-        <span>Developed by</span>
-        <span className="text-[#8EA2A6]/85 font-medium">Pankaj Singh</span>
-        <span className="opacity-45">·</span>
-        <a
-          href="https://instagram.com/pankaj.bagdwal_"
-          target="_blank"
-          rel="noreferrer"
-          className="text-[#8EA2A6]/85 hover:text-[#DFD4B8] transition-colors"
+      {/* Subtle Developer Credit + Live Visitor & Engagement Counter */}
+      <div className="fixed bottom-[10px] left-5 z-20 flex items-center gap-2 text-[9px] tracking-[0.03em] text-[#66797D]/75 select-none">
+        <div className="flex items-center gap-1.5">
+          <span>Developed by</span>
+          <span className="text-[#8EA2A6]/85 font-medium">Pankaj Singh</span>
+          <span className="opacity-45">·</span>
+          <a
+            href="https://instagram.com/pankaj.bagdwal_"
+            target="_blank"
+            rel="noreferrer"
+            className="text-[#8EA2A6]/85 hover:text-[#DFD4B8] transition-colors"
+          >
+            @{/* */}pankaj.bagdwal_
+          </a>
+        </div>
+        <span className="opacity-30">|</span>
+        <div
+          className="inline-flex items-center gap-1.5 text-[#7F9498]/85 tabular-nums"
+          title="Live site analytics (views, unique visitors, and engaged users)"
         >
-          @{/* */}pankaj.bagdwal_
-        </a>
+          <span className="w-[4.5px] h-[4.5px] rounded-full bg-[#52B888]/85" />
+          <span>{formatCompactCount(siteStats.views)} views</span>
+          <span className="opacity-45">·</span>
+          <span>{formatCompactCount(siteStats.visitors)} users</span>
+          <span className="opacity-45">·</span>
+          <span>{formatCompactCount(siteStats.engaged)} engaged</span>
+        </div>
       </div>
 
       {toast && (
