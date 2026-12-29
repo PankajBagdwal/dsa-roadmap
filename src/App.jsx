@@ -49,6 +49,16 @@ import {
   stopSpeaking,
 } from './utils/jarvisVoice'
 import {
+  buildProfileFromUser,
+  deleteCloudUserData,
+  fetchCloudUserBundle,
+  isSupabaseConfigured,
+  signOutSupabase,
+  supabase,
+  upsertCloudProfile,
+  upsertCloudProgress,
+} from './lib/supabase'
+import {
   formatCompactCount,
   getInitialSiteStats,
   recordEngagementOnce,
@@ -56,16 +66,11 @@ import {
 } from './utils/siteStats'
 import { useIsDesktop } from './utils/useIsDesktop'
 import {
-  ACCOUNTS_STORAGE_KEY,
   clearSession,
-  deleteLocalAccount,
   getAvatarPalette,
   getInitials,
-  loadAccounts,
   loadSession,
   saveSession,
-  SESSION_STORAGE_KEY,
-  verifyLocalSignIn,
 } from './utils/userAuth'
 
 const NEXT_STATUS = {
@@ -84,30 +89,46 @@ function DashboardWorkspace({
   accountId,
   activeAccount,
   isGuest,
-  accounts,
+  initialCloudData = null,
   siteStats,
   trackEngagement,
-  onAccountUpdated,
+  onProfileUpdated,
   onOpenAuthPage,
-  onSwitchAccount,
   onSignOut,
-  onDeleteAccount,
+  onDeleteCloudData,
 }) {
+  const isCloud = Boolean(activeAccount?.isCloud && !isGuest)
   const storageKeys = useMemo(() => getScopedStorageKeys(accountId), [accountId])
   const isDesktop = useIsDesktop()
   const [mobileTab, setMobileTab] = useState('roadmap') // 'roadmap' | 'details'
+  const [syncStatus, setSyncStatus] = useState(isCloud ? 'synced' : 'idle')
+  const [headerAvatarErr, setHeaderAvatarErr] = useState(false)
 
-  // Load persisted preferences once on mount (isolated per local account / guest)
-  const initialPrefs = useMemo(() => loadJsonStorage(storageKeys.prefs, {}), [storageKeys.prefs])
+  const readScopedObj = (key) => {
+    const data = loadJsonStorage(key, {})
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+  }
+
+  // Load persisted preferences once on mount (cloud first when signed in, else localStorage)
+  const initialPrefs = useMemo(() => {
+    if (isCloud && initialCloudData?.prefs && typeof initialCloudData.prefs === 'object') {
+      return initialCloudData.prefs
+    }
+    return readScopedObj(storageKeys.prefs)
+  }, [isCloud, initialCloudData, storageKeys.prefs])
 
   // Persistent DSA question progress map + completion date history
   const [progressMap, setProgressMap] = useState(() => {
-    const data = loadJsonStorage(storageKeys.progress, {})
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+    if (isCloud && initialCloudData?.progress_map && typeof initialCloudData.progress_map === 'object') {
+      return initialCloudData.progress_map
+    }
+    return readScopedObj(storageKeys.progress)
   })
   const [historyMap, setHistoryMap] = useState(() => {
-    const data = loadJsonStorage(storageKeys.history, {})
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+    if (isCloud && initialCloudData?.history_map && typeof initialCloudData.history_map === 'object') {
+      return initialCloudData.history_map
+    }
+    return readScopedObj(storageKeys.history)
   })
 
   useEffect(() => {
@@ -121,14 +142,8 @@ function DashboardWorkspace({
   // Sync progress across multiple open tabs automatically
   useEffect(() => {
     const onStorage = (e) => {
-      if (e.key === storageKeys.progress) {
-        const data = loadJsonStorage(storageKeys.progress, {})
-        setProgressMap(data && typeof data === 'object' && !Array.isArray(data) ? data : {})
-      }
-      if (e.key === storageKeys.history) {
-        const data = loadJsonStorage(storageKeys.history, {})
-        setHistoryMap(data && typeof data === 'object' && !Array.isArray(data) ? data : {})
-      }
+      if (e.key === storageKeys.progress) setProgressMap(readScopedObj(storageKeys.progress))
+      if (e.key === storageKeys.history) setHistoryMap(readScopedObj(storageKeys.history))
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
@@ -182,7 +197,13 @@ function DashboardWorkspace({
   // AI Assistant state (chat messages, selected agent, sources persisted across refresh!)
   const [prompt, setPrompt] = useState('')
   const [chatOpen, setChatOpen] = useState(false)
-  const [chatMessages, setChatMessages] = useState(() => loadJsonStorage(storageKeys.chat, []))
+  const [chatMessages, setChatMessages] = useState(() => {
+    if (isCloud && Array.isArray(initialCloudData?.chat_messages)) {
+      return initialCloudData.chat_messages
+    }
+    const localChat = loadJsonStorage(storageKeys.chat, [])
+    return Array.isArray(localChat) ? localChat : []
+  })
   const [activeAgent, setActiveAgent] = useState(
     () => AI_AGENTS.find((a) => a.id === initialPrefs.activeAgentId) || AI_AGENTS[0]
   )
@@ -214,8 +235,8 @@ function DashboardWorkspace({
   const [voiceMuted, setVoiceMuted] = useState(Boolean(initialPrefs.voiceMuted))
 
   // Persist user preferences automatically on every change
-  useEffect(() => {
-    saveJsonStorage(storageKeys.prefs, {
+  const currentPrefs = useMemo(
+    () => ({
       theme,
       viewMode,
       filterStatus,
@@ -225,8 +246,34 @@ function DashboardWorkspace({
       studyPlan,
       activeAgentId: activeAgent?.id,
       enabledSources: sources.filter((s) => s.enabled).map((s) => s.id),
-    })
-  }, [storageKeys.prefs, theme, viewMode, filterStatus, filterDifficulty, sortMode, voiceMuted, studyPlan, activeAgent, sources])
+    }),
+    [theme, viewMode, filterStatus, filterDifficulty, sortMode, voiceMuted, studyPlan, activeAgent, sources]
+  )
+
+  useEffect(() => {
+    saveJsonStorage(storageKeys.prefs, currentPrefs)
+  }, [storageKeys.prefs, currentPrefs])
+
+  // Debounced cloud sync to Supabase Postgres (public.user_progress)
+  const cloudHydratedRef = useRef(false)
+  useEffect(() => {
+    if (!isCloud || !activeAccount?.id) return
+    if (!cloudHydratedRef.current) {
+      cloudHydratedRef.current = true
+      return
+    }
+    setSyncStatus('syncing')
+    const timer = window.setTimeout(async () => {
+      const { error } = await upsertCloudProgress(activeAccount.id, {
+        progressMap,
+        historyMap,
+        prefs: currentPrefs,
+        chatMessages,
+      })
+      setSyncStatus(error ? 'error' : 'synced')
+    }, 650)
+    return () => window.clearTimeout(timer)
+  }, [isCloud, activeAccount?.id, progressMap, historyMap, currentPrefs, chatMessages])
   const [voiceHud, setVoiceHud] = useState(null) // { heard, reply }
   const recognitionRef = useRef(null)
   const voiceCtxRef = useRef(null)
@@ -1089,16 +1136,25 @@ function DashboardWorkspace({
               }}
               className="h-[32px] pl-[5px] pr-2 lg:pr-2.5 rounded-[9px] bg-[#0B1214]/85 border border-white/[0.08] hover:border-white/[0.22] flex items-center gap-1.5 transition-colors cursor-pointer text-[#B8C4C6] hover:text-white"
             >
-              <span
-                className="w-[22px] h-[22px] rounded-full border flex items-center justify-center text-[9.5px] font-semibold"
-                style={{
-                  background: avatarPalette.bg,
-                  borderColor: avatarPalette.border,
-                  color: avatarPalette.text,
-                }}
-              >
-                {displayInitials}
-              </span>
+              {activeAccount?.avatarUrl && !headerAvatarErr && !isGuest ? (
+                <img
+                  src={activeAccount.avatarUrl}
+                  alt={displayShortName}
+                  onError={() => setHeaderAvatarErr(true)}
+                  className="w-[22px] h-[22px] rounded-full border border-white/[0.18] object-cover"
+                />
+              ) : (
+                <span
+                  className="w-[22px] h-[22px] rounded-full border flex items-center justify-center text-[9.5px] font-semibold"
+                  style={{
+                    background: avatarPalette.bg,
+                    borderColor: avatarPalette.border,
+                    color: avatarPalette.text,
+                  }}
+                >
+                  {displayInitials}
+                </span>
+              )}
               <span className="text-[11px] font-medium text-[#DCE6E8] max-w-[72px] truncate hidden sm:inline">
                 {displayShortName}
               </span>
@@ -1112,7 +1168,7 @@ function DashboardWorkspace({
                     {isGuest ? 'Guest Session' : activeAccount?.name}
                   </div>
                   <div className="text-[10px] text-[#86A0A4] truncate">
-                    {isGuest ? 'Local guest' : `@${activeAccount?.username}`} · {globalStats.completed}/{globalStats.total} ({globalStats.pct}%)
+                    {isGuest ? 'Local guest' : activeAccount?.email || `@${activeAccount?.username}`} · {globalStats.completed}/{globalStats.total} ({globalStats.pct}%)
                   </div>
                 </div>
                 <div className="grid grid-cols-3 gap-1 px-1.5 pb-2 mb-1.5 border-b border-white/[0.08] text-center">
@@ -1153,7 +1209,7 @@ function DashboardWorkspace({
                   }}
                   className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#C8D9DB] hover:bg-white/[0.06] cursor-pointer"
                 >
-                  {isGuest ? 'Create Local Profile' : 'Switch Account'}
+                  {isGuest ? 'Sign In with GitHub / Email' : 'Switch Account'}
                 </button>
                 <button
                   type="button"
@@ -1181,7 +1237,7 @@ function DashboardWorkspace({
                   }}
                   className="w-full px-2.5 py-1.5 rounded-[7px] text-left text-[11px] text-[#E6D4B0] hover:bg-white/[0.06] cursor-pointer"
                 >
-                  {isGuest ? 'Exit Guest to Login' : activeAccount?.passcodeHash ? 'Lock & Sign Out' : 'Sign Out'}
+                  {isGuest ? 'Exit Guest to Login' : 'Sign Out'}
                 </button>
                 <button
                   type="button"
@@ -1664,16 +1720,15 @@ function DashboardWorkspace({
         <AccountModal
           activeAccount={activeAccount}
           isGuest={isGuest}
-          accounts={accounts}
+          syncStatus={syncStatus}
           globalStats={globalStats}
           siteStats={siteStats}
           onClose={() => setAccountModalOpen(false)}
-          onAccountUpdated={onAccountUpdated}
+          onProfileUpdated={onProfileUpdated}
           onOpenAuthPage={(tab) => onOpenAuthPage(tab)}
-          onSwitchAccount={onSwitchAccount}
           onExportJSON={handleExportJSON}
           onSignOut={onSignOut}
-          onDeleteAccount={onDeleteAccount}
+          onDeleteCloudData={onDeleteCloudData}
           onNotice={showNotice}
         />
       )}
@@ -1695,9 +1750,12 @@ function DashboardWorkspace({
 }
 
 export default function App() {
-  const [accounts, setAccounts] = useState(() => loadAccounts())
-  const [session, setSession] = useState(() => loadSession())
-  const [authView, setAuthView] = useState({ tab: 'signin', username: '' })
+  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured)
+  const [cloudSession, setCloudSession] = useState(null)
+  const [cloudProfile, setCloudProfile] = useState(null)
+  const [cloudData, setCloudData] = useState(null)
+  const [guestMode, setGuestMode] = useState(() => loadSession()?.mode === 'guest')
+  const [authTab, setAuthTab] = useState('signin')
   const [siteStats, setSiteStats] = useState(() => getInitialSiteStats())
 
   useEffect(() => {
@@ -1710,111 +1768,204 @@ export default function App() {
     }
   }, [])
 
-  // Keep accounts & session synced across open tabs
-  useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key === ACCOUNTS_STORAGE_KEY) setAccounts(loadAccounts())
-      if (e.key === SESSION_STORAGE_KEY) setSession(loadSession())
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [])
-
   const trackEngagement = useCallback(() => {
     recordEngagementOnce().then((updated) => {
       if (updated) setSiteStats(updated)
     })
   }, [])
 
-  const activeAccount = useMemo(() => {
-    if (!session || session.mode !== 'account') return null
-    return accounts.find((a) => a.id === session.accountId) || null
-  }, [accounts, session])
+  const hydratingUserRef = useRef(null)
 
-  const isGuest = session?.mode === 'guest'
+  const hydrateCloudSession = useCallback(
+    async (session) => {
+      if (!session?.user) {
+        hydratingUserRef.current = null
+        setCloudSession(null)
+        setCloudProfile(null)
+        setCloudData(null)
+        setAuthLoading(false)
+        return
+      }
 
-  const handleSignedIn = ({ accounts: nextAccounts, session: nextSession }) => {
-    setAccounts(nextAccounts)
-    setSession(nextSession)
-    setAuthView({ tab: 'signin', username: '' })
-    trackEngagement()
-  }
+      const userId = session.user.id
+      if (hydratingUserRef.current === userId) return
+      hydratingUserRef.current = userId
+      const { profile, progress } = await fetchCloudUserBundle(userId)
 
-  const handleContinueGuest = () => {
-    const guestSession = { mode: 'guest', accountId: null, enteredAt: new Date().toISOString() }
-    saveSession(guestSession)
-    setSession(guestSession)
-  }
+      // Seed cloud account on first login from any existing local guest progress
+      let resolvedProgress = progress
+      if (!resolvedProgress) {
+        const guestKeys = getScopedStorageKeys('guest')
+        const guestProgress = loadJsonStorage(guestKeys.progress, {})
+        const guestHistory = loadJsonStorage(guestKeys.history, {})
+        const guestPrefs = loadJsonStorage(guestKeys.prefs, {})
+        const guestChat = loadJsonStorage(guestKeys.chat, [])
+        const hasGuestData =
+          (guestProgress && Object.keys(guestProgress).length > 0) ||
+          (Array.isArray(guestChat) && guestChat.length > 0)
 
-  const handleSignOut = () => {
-    clearSession()
-    setSession(null)
-    setAuthView({ tab: 'signin', username: '' })
-  }
+        resolvedProgress = {
+          progress_map: hasGuestData && guestProgress ? guestProgress : {},
+          history_map: hasGuestData && guestHistory ? guestHistory : {},
+          prefs: hasGuestData && guestPrefs ? guestPrefs : {},
+          chat_messages: hasGuestData && Array.isArray(guestChat) ? guestChat : [],
+        }
 
-  const handleOpenAuthPage = (tab = 'signin', preselectedUsername = '') => {
-    clearSession()
-    setSession(null)
-    setAuthView({ tab, username: preselectedUsername })
-  }
+        await upsertCloudProgress(userId, {
+          progressMap: resolvedProgress.progress_map,
+          historyMap: resolvedProgress.history_map,
+          prefs: resolvedProgress.prefs,
+          chatMessages: resolvedProgress.chat_messages,
+        })
+      }
 
-  const handleSwitchAccount = async (targetAccount) => {
-    if (!targetAccount) return
-    if (targetAccount.passcodeHash) {
-      handleOpenAuthPage('signin', targetAccount.username)
+      // Ensure a profile row exists in public.user_profiles
+      let resolvedProfile = buildProfileFromUser(session.user, profile)
+      if (!profile) {
+        const { data: created } = await upsertCloudProfile(userId, {
+          display_name: resolvedProfile.name,
+          goal: resolvedProfile.goal,
+          avatar_color: resolvedProfile.avatarColor,
+        })
+        if (created) resolvedProfile = buildProfileFromUser(session.user, created)
+      }
+
+      setCloudSession(session)
+      setCloudProfile(resolvedProfile)
+      setCloudData(resolvedProgress)
+      setGuestMode(false)
+      saveSession(null)
+      setAuthLoading(false)
+      trackEngagement()
+
+      // Clean PKCE ?code= query parameter from URL after OAuth redirect
+      if (window.location.search.includes('code=')) {
+        const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`
+        window.history.replaceState({}, document.title, cleanUrl)
+      }
+    },
+    [trackEngagement]
+  )
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setAuthLoading(false)
       return
     }
-    const res = await verifyLocalSignIn({ username: targetAccount.username, passcode: '' })
-    if (!res.error) {
-      setAccounts(res.accounts)
-      setSession(res.session)
-      trackEngagement()
-    } else {
-      handleOpenAuthPage('signin', targetAccount.username)
+    let active = true
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return
+      if (data?.session) {
+        hydrateCloudSession(data.session)
+      } else {
+        setAuthLoading(false)
+      }
+    })
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!active) return
+      if (event === 'SIGNED_IN' && nextSession) {
+        hydrateCloudSession(nextSession)
+      } else if (event === 'SIGNED_OUT') {
+        hydratingUserRef.current = null
+        setCloudSession(null)
+        setCloudProfile(null)
+        setCloudData(null)
+        setAuthLoading(false)
+      } else if (event === 'TOKEN_REFRESHED' && nextSession) {
+        setCloudSession(nextSession)
+      }
+    })
+
+    return () => {
+      active = false
+      listener?.subscription?.unsubscribe()
     }
+  }, [hydrateCloudSession])
+
+  const handleContinueGuest = () => {
+    saveSession({ mode: 'guest', accountId: null, enteredAt: new Date().toISOString() })
+    setGuestMode(true)
   }
 
-  const handleDeleteAccount = () => {
-    if (!activeAccount) return
+  const handleSignOut = async () => {
+    hydratingUserRef.current = null
+    clearSession()
+    setGuestMode(false)
+    if (cloudSession) {
+      await signOutSupabase()
+    }
+    setCloudSession(null)
+    setCloudProfile(null)
+    setCloudData(null)
+    setAuthTab('signin')
+  }
+
+  const handleOpenAuthPage = async (tab = 'signin') => {
+    hydratingUserRef.current = null
+    clearSession()
+    setGuestMode(false)
+    if (cloudSession) {
+      await signOutSupabase()
+    }
+    setCloudSession(null)
+    setCloudProfile(null)
+    setCloudData(null)
+    setAuthTab(tab)
+  }
+
+  const handleDeleteCloudData = async () => {
+    if (!cloudProfile?.id) return
     const confirmed = window.confirm(
-      `Permanently delete local account "@${activeAccount.username}" and all of its saved progress from this browser?`
+      `Delete all your synced DSA progress and profile data from Supabase for ${cloudProfile.email || cloudProfile.name}? You will be signed out.`
     )
     if (!confirmed) return
-    const nextAccounts = deleteLocalAccount(activeAccount.id)
-    clearSession()
-    setAccounts(nextAccounts)
-    setSession(null)
-    setAuthView({ tab: 'signin', username: '' })
+    await deleteCloudUserData(cloudProfile.id)
+    const scoped = getScopedStorageKeys(cloudProfile.id)
+    removeJsonStorage(scoped.progress)
+    removeJsonStorage(scoped.history)
+    removeJsonStorage(scoped.prefs)
+    removeJsonStorage(scoped.chat)
+    await handleSignOut()
   }
 
-  if (!session || (session.mode === 'account' && !activeAccount)) {
+  if (authLoading) {
+    return (
+      <div className="dashboard-canvas flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3 text-[#9EB8BC]">
+          <div className="w-7 h-7 rounded-full border-2 border-[#4BC2BD]/30 border-t-[#7FE3DC] animate-spin" />
+          <span className="text-[11px] tracking-[0.14em] uppercase">Syncing session…</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (!cloudSession && !guestMode) {
     return (
       <LoginPage
-        accounts={accounts}
         siteStats={siteStats}
-        initialTab={authView.tab}
-        preselectedUsername={authView.username}
-        onSignedIn={handleSignedIn}
+        initialTab={authTab}
+        onAuthSuccess={(session) => hydrateCloudSession(session)}
         onContinueGuest={handleContinueGuest}
       />
     )
   }
 
-  const workspaceKey = isGuest ? 'guest' : activeAccount.id
+  const isGuest = !cloudSession && guestMode
+  const workspaceKey = isGuest ? 'guest' : cloudSession.user.id
   return (
     <DashboardWorkspace
       key={workspaceKey}
       accountId={workspaceKey}
-      activeAccount={activeAccount}
+      activeAccount={isGuest ? null : cloudProfile}
       isGuest={isGuest}
-      accounts={accounts}
+      initialCloudData={isGuest ? null : cloudData}
       siteStats={siteStats}
       trackEngagement={trackEngagement}
-      onAccountUpdated={({ accounts: nextAccounts }) => setAccounts(nextAccounts)}
-      onOpenAuthPage={(tab) => handleOpenAuthPage(tab)}
-      onSwitchAccount={handleSwitchAccount}
+      onProfileUpdated={(updated) => setCloudProfile(updated)}
+      onOpenAuthPage={handleOpenAuthPage}
       onSignOut={handleSignOut}
-      onDeleteAccount={handleDeleteAccount}
+      onDeleteCloudData={handleDeleteCloudData}
     />
   )
 }

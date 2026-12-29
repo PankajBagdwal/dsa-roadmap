@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { formatAuthErrorMessage, upsertCloudProfile } from '../lib/supabase'
 import { formatCompactCount } from '../utils/siteStats'
 import {
   AVATAR_PALETTES,
@@ -6,30 +7,26 @@ import {
   formatShortDate,
   getAvatarPalette,
   getInitials,
-  getProgressSummaryForAccount,
-  updateLocalAccount,
 } from '../utils/userAuth'
 
 export function AccountModal({
   activeAccount,
   isGuest,
-  accounts,
+  syncStatus = 'idle',
   globalStats,
   siteStats,
   onClose,
-  onAccountUpdated,
+  onProfileUpdated,
   onOpenAuthPage,
-  onSwitchAccount,
   onExportJSON,
   onSignOut,
-  onDeleteAccount,
+  onDeleteCloudData,
   onNotice,
 }) {
   const [name, setName] = useState(activeAccount?.name || '')
-  const [email, setEmail] = useState(activeAccount?.email || '')
   const [goal, setGoal] = useState(activeAccount?.goal || FOCUS_GOALS[0])
   const [avatarColor, setAvatarColor] = useState(activeAccount?.avatarColor || 'teal')
-  const [newPasscode, setNewPasscode] = useState('')
+  const [imgFailed, setImgFailed] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -41,49 +38,52 @@ export function AccountModal({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const palette = getAvatarPalette(isGuest ? 'slate' : activeAccount?.avatarColor)
-  const otherAccounts = useMemo(
-    () =>
-      accounts
-        .filter((a) => isGuest || a.id !== activeAccount?.id)
-        .map((a) => ({ account: a, summary: getProgressSummaryForAccount(a.id) })),
-    [accounts, activeAccount, isGuest]
-  )
+  const palette = getAvatarPalette(isGuest ? 'slate' : avatarColor)
 
   const handleSave = async (e) => {
     e.preventDefault()
-    if (!activeAccount) return
+    if (!activeAccount?.isCloud) return
+    const cleanName = name.trim()
+    if (cleanName.length < 2) {
+      setError('Display name must be at least 2 characters.')
+      return
+    }
     setError('')
     setSaving(true)
-    const res = await updateLocalAccount(activeAccount.id, {
-      name,
-      email,
+    const { data, error: err } = await upsertCloudProfile(activeAccount.id, {
+      display_name: cleanName,
       goal,
-      avatarColor,
-      newPasscode: newPasscode || undefined,
+      avatar_color: avatarColor,
     })
     setSaving(false)
-    if (res.error) {
-      setError(res.error)
+    if (err) {
+      setError(formatAuthErrorMessage(err))
       return
     }
-    setNewPasscode('')
-    onAccountUpdated(res)
-    onNotice?.('Profile updated')
+    onProfileUpdated?.({
+      ...activeAccount,
+      name: data?.display_name || cleanName,
+      goal: data?.goal || goal,
+      avatarColor: data?.avatar_color || avatarColor,
+    })
+    onNotice?.('Profile saved to cloud')
   }
 
-  const handleRemovePasscode = async () => {
-    if (!activeAccount) return
-    setSaving(true)
-    const res = await updateLocalAccount(activeAccount.id, { removePasscode: true })
-    setSaving(false)
-    if (res.error) {
-      setError(res.error)
-      return
-    }
-    onAccountUpdated(res)
-    onNotice?.('Passcode lock removed')
-  }
+  const syncLabel =
+    syncStatus === 'syncing'
+      ? 'Syncing…'
+      : syncStatus === 'synced'
+        ? 'Synced'
+        : syncStatus === 'error'
+          ? 'Sync error'
+          : 'Cloud ready'
+
+  const syncDotCls =
+    syncStatus === 'syncing'
+      ? 'bg-[#4BC2BD] animate-pulse'
+      : syncStatus === 'error'
+        ? 'bg-[#E5736B]'
+        : 'bg-[#53B888]'
 
   return (
     <div
@@ -96,14 +96,21 @@ export function AccountModal({
         role="dialog"
         aria-modal="true"
         aria-label="User Account & Profile"
-        className="right-panel-surface w-full max-w-[680px] max-h-[90dvh] sm:max-h-[86vh] rounded-[16px] sm:rounded-[18px] flex flex-col overflow-hidden"
+        className="right-panel-surface w-full max-w-[660px] max-h-[90dvh] sm:max-h-[86vh] rounded-[16px] sm:rounded-[18px] flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-[16px] font-medium text-[#EEF4F5]">User Account</h2>
-            <p className="text-[11px] text-[#8DA2A6] mt-0.5">
-              Local browser profile · Saved strictly on this device
+            <p className="text-[11px] text-[#8DA2A6] mt-0.5 flex items-center gap-1.5">
+              {isGuest ? (
+                <span>Guest session · Stored locally on this browser</span>
+              ) : (
+                <>
+                  <span className={`w-[5px] h-[5px] rounded-full ${syncDotCls}`} />
+                  <span>Supabase Cloud Account · {syncLabel}</span>
+                </>
+              )}
             </p>
           </div>
           <button
@@ -120,25 +127,34 @@ export function AccountModal({
           {/* Hero Card */}
           <div className="ri-inset-surface rounded-[14px] p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div
-                className="w-12 h-12 rounded-full flex items-center justify-center text-[15px] font-semibold border shrink-0"
-                style={{ background: palette.bg, borderColor: palette.border, color: palette.text }}
-              >
-                {isGuest ? 'G' : getInitials(activeAccount?.name)}
-              </div>
+              {activeAccount?.avatarUrl && !imgFailed && !isGuest ? (
+                <img
+                  src={activeAccount.avatarUrl}
+                  alt={activeAccount.name}
+                  onError={() => setImgFailed(true)}
+                  className="w-12 h-12 rounded-full border border-white/[0.18] object-cover shrink-0"
+                />
+              ) : (
+                <div
+                  className="w-12 h-12 rounded-full flex items-center justify-center text-[15px] font-semibold border shrink-0"
+                  style={{ background: palette.bg, borderColor: palette.border, color: palette.text }}
+                >
+                  {isGuest ? 'G' : getInitials(activeAccount?.name)}
+                </div>
+              )}
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[15px] font-medium text-[#F0F5F6] truncate">
                     {isGuest ? 'Guest Session' : activeAccount?.name}
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[9px] uppercase tracking-[0.05em] border border-[#5CB7B2]/35 bg-[#122D31]/70 text-[#9AD6D2]">
-                    {isGuest ? 'Guest' : activeAccount?.goal}
+                    {isGuest ? 'Local Guest' : activeAccount?.provider || 'email'}
                   </span>
                 </div>
                 <div className="text-[11px] text-[#869EA2] mt-0.5 truncate">
                   {isGuest
-                    ? 'Temporary guest workspace — create a profile to organize multiple learners.'
-                    : `@${activeAccount?.username}${activeAccount?.email ? ` · ${activeAccount.email}` : ''} · Joined ${formatShortDate(activeAccount?.createdAt)}`}
+                    ? 'Sign in with GitHub or Email to sync progress across phone & laptop.'
+                    : `${activeAccount?.email || `@${activeAccount?.username}`} · Joined ${formatShortDate(activeAccount?.createdAt)}`}
                 </div>
               </div>
             </div>
@@ -207,8 +223,8 @@ export function AccountModal({
             </div>
           </div>
 
-          {/* Edit Profile (for named accounts) */}
-          {!isGuest && activeAccount && (
+          {/* Cloud Profile Settings */}
+          {!isGuest && activeAccount?.isCloud && (
             <form onSubmit={handleSave} className="ri-inset-surface rounded-[14px] p-4 space-y-3">
               <div className="text-[11.5px] font-medium text-[#E5EFF0]">Profile Settings</div>
 
@@ -226,22 +242,6 @@ export function AccountModal({
                   />
                 </div>
                 <div>
-                  <label htmlFor="acc-email" className="block text-[10px] text-[#8DA3A7] mb-1">
-                    Email (optional)
-                  </label>
-                  <input
-                    id="acc-email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="w-full h-[34px] px-3 rounded-[8px] bg-[#071013] border border-white/[0.1] focus:border-[#6DB4B2]/70 text-[12px] text-[#EEF4F5] placeholder-[#52686C] outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-                <div>
                   <label htmlFor="acc-goal" className="block text-[10px] text-[#8DA3A7] mb-1">
                     Focus Goal
                   </label>
@@ -258,7 +258,9 @@ export function AccountModal({
                     ))}
                   </select>
                 </div>
+              </div>
 
+              <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
                 <div>
                   <div className="text-[10px] text-[#8DA3A7] mb-1.5">Avatar Accent</div>
                   <div className="flex items-center gap-2 h-[34px]">
@@ -278,33 +280,7 @@ export function AccountModal({
                     ))}
                   </div>
                 </div>
-              </div>
 
-              <div className="flex flex-wrap items-end gap-2.5 pt-1">
-                <div className="flex-1 min-w-[200px]">
-                  <label htmlFor="acc-pass" className="block text-[10px] text-[#8DA3A7] mb-1">
-                    {activeAccount.passcodeHash ? 'Change Passcode (optional)' : 'Add Passcode Lock (optional)'}
-                  </label>
-                  <input
-                    id="acc-pass"
-                    type="password"
-                    autoComplete="new-password"
-                    value={newPasscode}
-                    onChange={(e) => setNewPasscode(e.target.value)}
-                    placeholder="4+ characters"
-                    className="w-full h-[34px] px-3 rounded-[8px] bg-[#071013] border border-white/[0.1] focus:border-[#6DB4B2]/70 text-[12px] text-[#EEF4F5] placeholder-[#52686C] outline-none"
-                  />
-                </div>
-                {activeAccount.passcodeHash && (
-                  <button
-                    type="button"
-                    onClick={handleRemovePasscode}
-                    disabled={saving}
-                    className="h-[34px] px-3 rounded-[8px] border border-white/[0.12] bg-white/[0.03] hover:bg-white/[0.08] text-[11px] text-[#D7E4E6] cursor-pointer"
-                  >
-                    Remove Lock
-                  </button>
-                )}
                 <button
                   type="submit"
                   disabled={saving}
@@ -325,52 +301,6 @@ export function AccountModal({
             </form>
           )}
 
-          {/* Switch Account Section */}
-          {otherAccounts.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-[10.5px] uppercase tracking-[0.07em] text-[#7D9498]">
-                Switch local account
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {otherAccounts.map(({ account, summary }) => {
-                  const pal = getAvatarPalette(account.avatarColor)
-                  return (
-                    <button
-                      key={account.id}
-                      type="button"
-                      onClick={() => {
-                        onClose()
-                        onSwitchAccount(account)
-                      }}
-                      className="px-3 py-2 rounded-[10px] bg-[#081215]/80 border border-white/[0.08] hover:border-[#6EA4A8]/45 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-semibold border shrink-0"
-                          style={{ background: pal.bg, borderColor: pal.border, color: pal.text }}
-                        >
-                          {getInitials(account.name)}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[11.5px] font-medium text-[#EBF2F3] truncate">
-                            {account.name}
-                          </div>
-                          <div className="text-[9.5px] text-[#7D9498] truncate">
-                            @{account.username}
-                            {account.passcodeHash ? ' · locked' : ''}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[10.5px] text-[#7ADAB0] tabular-nums shrink-0">
-                        {summary.completed}/{summary.total}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
           {/* Actions Row */}
           <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -384,10 +314,10 @@ export function AccountModal({
               {!isGuest && (
                 <button
                   type="button"
-                  onClick={onDeleteAccount}
+                  onClick={onDeleteCloudData}
                   className="h-[32px] px-3 rounded-[8px] border border-[#D95A50]/35 bg-[#2A1313]/65 hover:bg-[#3A1919]/85 text-[11px] text-[#F0A49E] cursor-pointer"
                 >
-                  Delete Account
+                  Delete Cloud Data
                 </button>
               )}
             </div>
@@ -397,7 +327,7 @@ export function AccountModal({
               onClick={onSignOut}
               className="h-[32px] px-3.5 rounded-[8px] border border-[#DFD5B7]/38 bg-[#18272A] hover:bg-[#22363A] text-[11px] font-medium text-[#F1E6CE] cursor-pointer"
             >
-              {isGuest ? 'Exit Guest to Login' : activeAccount?.passcodeHash ? 'Lock & Sign Out' : 'Sign Out'}
+              {isGuest ? 'Exit Guest to Login' : 'Sign Out'}
             </button>
           </div>
         </div>
