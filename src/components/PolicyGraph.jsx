@@ -380,7 +380,7 @@ export function PolicyGraph({
                       </button>
                     </div>
 
-                    <div className="relative pl-3 space-y-1.5 max-h-[340px] overflow-y-auto mobile-scroll">
+                    <div className="relative pl-3 space-y-1.5 max-h-[340px] overflow-y-auto mobile-scroll pr-1">
                       {/* Left branching SVG guide line */}
                       <div className="absolute left-[3px] top-2 bottom-2 w-[1px] bg-gradient-to-b from-[#DFD5B7]/65 via-[#5CB7B2]/45 to-[#5CB7B2]/15 pointer-events-none" />
 
