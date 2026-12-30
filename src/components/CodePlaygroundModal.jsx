@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { loadJsonStorage, saveJsonStorage } from '../data/dsaData'
 import { runCode } from '../utils/codeRunner'
+import { highlightToHtml } from '../utils/highlightCode'
 import { getDefaultStdin, getStarterCode, IDE_LANGUAGES } from '../utils/starterTemplates'
 import { useIsDesktop } from '../utils/useIsDesktop'
 import { ExternalLinkIcon, RIAnalysisIcon } from './Icons'
@@ -58,7 +59,13 @@ export function CodePlaygroundModal({
   const [result, setResult] = useState(null) // { status, stdout, stderr, runtimeMs }
 
   const gutterRef = useRef(null)
+  const highlightRef = useRef(null)
   const textareaRef = useRef(null)
+
+  const highlightedHtml = useMemo(
+    () => highlightToHtml(code, language),
+    [code, language]
+  )
 
   const langMeta = useMemo(
     () => IDE_LANGUAGES.find((l) => l.id === language) || IDE_LANGUAGES[0],
@@ -173,8 +180,12 @@ export function CodePlaygroundModal({
   }
 
   const syncScroll = () => {
-    if (gutterRef.current && textareaRef.current) {
-      gutterRef.current.scrollTop = textareaRef.current.scrollTop
+    if (!textareaRef.current) return
+    const { scrollTop, scrollLeft } = textareaRef.current
+    if (gutterRef.current) gutterRef.current.scrollTop = scrollTop
+    if (highlightRef.current) {
+      highlightRef.current.scrollTop = scrollTop
+      highlightRef.current.scrollLeft = scrollLeft
     }
   }
 
@@ -399,7 +410,7 @@ export function CodePlaygroundModal({
         </div>
       </div>
 
-      {/* Monospace Line-Numbered Editor */}
+      {/* Monospace Line-Numbered Syntax-Highlighted Editor */}
       <div className="relative flex-1 min-h-[220px] flex overflow-hidden bg-[#050A0D]">
         <div
           ref={gutterRef}
@@ -411,19 +422,36 @@ export function CodePlaygroundModal({
             <div key={idx}>{idx + 1}</div>
           ))}
         </div>
-        <textarea
-          ref={textareaRef}
-          value={code}
-          onChange={(e) => updateCode(e.target.value)}
-          onKeyDown={handleEditorKeyDown}
-          onScroll={syncScroll}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          aria-label={`${langMeta.label} code editor`}
-          className="flex-1 w-full h-full py-3 px-3.5 bg-transparent text-[#E6F1F3] font-mono outline-none resize-none overflow-auto whitespace-pre"
-          style={{ fontSize: `${fontSize}px`, lineHeight: 1.58, tabSize: language === 'javascript' ? 2 : 4 }}
-        />
+        <div className="relative flex-1 min-w-0 h-full overflow-hidden">
+          <pre
+            ref={highlightRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 m-0 py-3 px-3.5 font-mono text-[#E4EEF0] overflow-hidden whitespace-pre"
+            style={{
+              fontSize: `${fontSize}px`,
+              lineHeight: 1.58,
+              tabSize: language === 'javascript' ? 2 : 4,
+            }}
+            dangerouslySetInnerHTML={{ __html: highlightedHtml }}
+          />
+          <textarea
+            ref={textareaRef}
+            value={code}
+            onChange={(e) => updateCode(e.target.value)}
+            onKeyDown={handleEditorKeyDown}
+            onScroll={syncScroll}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            aria-label={`${langMeta.label} code editor`}
+            className="relative z-10 block w-full h-full py-3 px-3.5 bg-transparent text-transparent caret-[#7FE3DC] selection:bg-[#2F6B75]/55 font-mono outline-none resize-none overflow-auto whitespace-pre"
+            style={{
+              fontSize: `${fontSize}px`,
+              lineHeight: 1.58,
+              tabSize: language === 'javascript' ? 2 : 4,
+            }}
+          />
+        </div>
       </div>
     </div>
   )

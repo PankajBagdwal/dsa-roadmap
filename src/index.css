@@ -365,6 +365,40 @@ body,
   background: rgba(146, 188, 192, 0.44);
 }
 
+/* LeetCode Dark+ inspired syntax highlighting tokens */
+.tok-comment {
+  color: #63828a;
+  font-style: italic;
+}
+
+.tok-keyword {
+  color: #c891f2;
+}
+
+.tok-preproc {
+  color: #79b8ff;
+}
+
+.tok-string {
+  color: #88d69a;
+}
+
+.tok-number {
+  color: #e8b86d;
+}
+
+.tok-type {
+  color: #5cd2c8;
+}
+
+.tok-func {
+  color: #70b6ff;
+}
+
+.tok-op {
+  color: #9cb4ba;
+}
+
 .safe-bottom {
   padding-bottom: max(10px, env(safe-area-inset-bottom));
 }
