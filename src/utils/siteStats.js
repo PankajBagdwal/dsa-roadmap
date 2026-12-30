@@ -1,17 +1,19 @@
-// Privacy-friendly, zero-backend visitor & engagement counter using Miles Hilliard's Count API.
-// Uses honest production-only counting (localhost reads live totals without inflating them).
+import {
+  fetchCloudSiteMetrics,
+  isSupabaseConfigured,
+  markCloudUserEngaged,
+} from '../lib/supabase'
+
+// Hybrid site analytics:
+// - views: total tab-session views (Count API v2, production-only increments)
+// - visitors ("users"): exact unique signed-in accounts from Supabase public.site_metrics (1 per account ID!)
+// - engaged: exact unique signed-in accounts with engaged_at stamped (1 per account ID!)
 
 const API_BASE = 'https://countapi.mileshilliard.com/api/v1'
-const KEYS = {
-  views: 'pankajbagdwal_dsa_roadmap_views_v2',
-  visitors: 'pankajbagdwal_dsa_roadmap_visitors_v2',
-  engaged: 'pankajbagdwal_dsa_roadmap_engaged_v2',
-}
+const VIEWS_KEY = 'pankajbagdwal_dsa_roadmap_views_v2'
 
 const SESSION_VIEW_FLAG = 'jarvis-dsa-session-view-v2'
-const UNIQUE_VISITOR_FLAG = 'jarvis-dsa-unique-visitor-v2'
-const ENGAGED_USER_FLAG = 'jarvis-dsa-engaged-user-v2'
-const STATS_CACHE_KEY = 'jarvis-dsa-site-stats-cache-v2'
+const STATS_CACHE_KEY = 'jarvis-dsa-site-stats-cache-v3'
 
 function isLocalHost() {
   if (typeof window === 'undefined') return true
@@ -78,59 +80,52 @@ export async function recordVisitAndFetchStats() {
   const cached = readCachedStats()
 
   let shouldIncView = false
-  let shouldIncVisitor = false
-
   if (!isLocal) {
     try {
       if (!window.sessionStorage.getItem(SESSION_VIEW_FLAG)) {
         shouldIncView = true
         window.sessionStorage.setItem(SESSION_VIEW_FLAG, '1')
       }
-      if (!window.localStorage.getItem(UNIQUE_VISITOR_FLAG)) {
-        shouldIncVisitor = true
-        window.localStorage.setItem(UNIQUE_VISITOR_FLAG, '1')
-      }
     } catch {
       // ignore storage errors
     }
   }
 
-  const [views, visitors, engaged] = await Promise.all([
-    callCounter(KEYS.views, shouldIncView),
-    callCounter(KEYS.visitors, shouldIncVisitor),
-    callCounter(KEYS.engaged, false),
+  const [views, cloudMetrics] = await Promise.all([
+    callCounter(VIEWS_KEY, shouldIncView),
+    isSupabaseConfigured ? fetchCloudSiteMetrics() : Promise.resolve(null),
   ])
 
-  // If a transient network error blocked an increment, allow retry on next load.
   if (shouldIncView && views === null) safeRemoveStorage(window.sessionStorage, SESSION_VIEW_FLAG)
-  if (shouldIncVisitor && visitors === null) safeRemoveStorage(window.localStorage, UNIQUE_VISITOR_FLAG)
 
   const next = {
     views: views ?? cached.views,
-    visitors: visitors ?? cached.visitors,
-    engaged: engaged ?? cached.engaged,
+    visitors: cloudMetrics?.visitors ?? cached.visitors,
+    engaged: cloudMetrics?.engaged ?? cached.engaged,
   }
   writeCachedStats(next)
   return next
 }
 
-export async function recordEngagementOnce() {
-  if (isLocalHost()) return null
-  try {
-    if (window.localStorage.getItem(ENGAGED_USER_FLAG)) return null
-    window.localStorage.setItem(ENGAGED_USER_FLAG, '1')
-  } catch {
-    return null
+export async function refreshAccountMetrics() {
+  if (!isSupabaseConfigured) return null
+  const cloudMetrics = await fetchCloudSiteMetrics()
+  if (!cloudMetrics) return null
+  const cached = readCachedStats()
+  const next = {
+    views: cached.views,
+    visitors: cloudMetrics.visitors ?? cached.visitors,
+    engaged: cloudMetrics.engaged ?? cached.engaged,
   }
-  const engaged = await callCounter(KEYS.engaged, true)
-  if (engaged !== null) {
-    const cached = readCachedStats()
-    const next = { ...cached, engaged }
-    writeCachedStats(next)
-    return next
-  }
-  safeRemoveStorage(window.localStorage, ENGAGED_USER_FLAG)
-  return null
+  writeCachedStats(next)
+  return next
+}
+
+export async function recordAccountEngagement(userId) {
+  if (!userId || !isSupabaseConfigured) return null
+  const ok = await markCloudUserEngaged(userId)
+  if (!ok) return null
+  return refreshAccountMetrics()
 }
 
 export function formatCompactCount(n) {

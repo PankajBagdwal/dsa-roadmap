@@ -77,7 +77,7 @@ export async function fetchCloudUserBundle(userId) {
   const [profileRes, progressRes] = await Promise.all([
     supabase
       .from('user_profiles')
-      .select('user_id, display_name, goal, avatar_color, updated_at')
+      .select('user_id, display_name, goal, avatar_color, engaged_at, updated_at')
       .eq('user_id', userId)
       .maybeSingle(),
     supabase
@@ -123,6 +123,38 @@ export async function upsertCloudProgress(userId, payload) {
     },
     { onConflict: 'user_id' }
   )
+}
+
+export async function fetchCloudSiteMetrics() {
+  if (!supabase) return null
+  try {
+    const { data, error } = await supabase
+      .from('site_metrics')
+      .select('total_users, engaged_users')
+      .eq('id', 1)
+      .maybeSingle()
+    if (error || !data) return null
+    return {
+      visitors: Number.isFinite(Number(data.total_users)) ? Number(data.total_users) : null,
+      engaged: Number.isFinite(Number(data.engaged_users)) ? Number(data.engaged_users) : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function markCloudUserEngaged(userId) {
+  if (!supabase || !userId) return false
+  try {
+    const { error } = await supabase
+      .from('user_profiles')
+      .update({ engaged_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .is('engaged_at', null)
+    return !error
+  } catch {
+    return false
+  }
 }
 
 export async function deleteCloudUserData(userId) {
@@ -181,6 +213,7 @@ export function buildProfileFromUser(user, row) {
     goal: row?.goal || meta.goal || 'Placements',
     avatarColor: row?.avatar_color || 'teal',
     avatarUrl: meta.avatar_url || meta.picture || null,
+    engagedAt: row?.engaged_at || null,
     provider,
     createdAt: user.created_at || null,
     isCloud: true,

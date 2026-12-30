@@ -61,8 +61,9 @@ import {
 import {
   formatCompactCount,
   getInitialSiteStats,
-  recordEngagementOnce,
+  recordAccountEngagement,
   recordVisitAndFetchStats,
+  refreshAccountMetrics,
 } from './utils/siteStats'
 import { useIsDesktop } from './utils/useIsDesktop'
 import {
@@ -1768,9 +1769,23 @@ export default function App() {
     }
   }, [])
 
+  const engagedMarkedForRef = useRef(null)
+  const cloudUserIdRef = useRef(null)
+
+  useEffect(() => {
+    cloudUserIdRef.current = cloudSession?.user?.id || null
+    if (cloudProfile?.engagedAt && cloudSession?.user?.id) {
+      engagedMarkedForRef.current = cloudSession.user.id
+    }
+  }, [cloudSession, cloudProfile])
+
   const trackEngagement = useCallback(() => {
-    recordEngagementOnce().then((updated) => {
+    const uid = cloudUserIdRef.current
+    if (!uid || engagedMarkedForRef.current === uid) return
+    engagedMarkedForRef.current = uid
+    recordAccountEngagement(uid).then((updated) => {
       if (updated) setSiteStats(updated)
+      else engagedMarkedForRef.current = null
     })
   }, [])
 
@@ -1836,7 +1851,13 @@ export default function App() {
       setGuestMode(false)
       saveSession(null)
       setAuthLoading(false)
-      trackEngagement()
+      cloudUserIdRef.current = userId
+      if (resolvedProfile.engagedAt) {
+        engagedMarkedForRef.current = userId
+      }
+      refreshAccountMetrics().then((updated) => {
+        if (updated) setSiteStats(updated)
+      })
 
       // Clean PKCE ?code= query parameter from URL after OAuth redirect
       if (window.location.search.includes('code=')) {
@@ -1890,6 +1911,8 @@ export default function App() {
 
   const handleSignOut = async () => {
     hydratingUserRef.current = null
+    engagedMarkedForRef.current = null
+    cloudUserIdRef.current = null
     clearSession()
     setGuestMode(false)
     if (cloudSession) {
@@ -1903,6 +1926,8 @@ export default function App() {
 
   const handleOpenAuthPage = async (tab = 'signin') => {
     hydratingUserRef.current = null
+    engagedMarkedForRef.current = null
+    cloudUserIdRef.current = null
     clearSession()
     setGuestMode(false)
     if (cloudSession) {
