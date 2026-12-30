@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccountModal } from './components/AccountModal'
 import { AIChatDrawer } from './components/AIChatDrawer'
 import { AIInput } from './components/AIInput'
+import { CodePlaygroundModal } from './components/CodePlaygroundModal'
 import { DetailPanel } from './components/DetailPanel'
 import {
   BrandLogoIcon,
@@ -190,6 +191,7 @@ function DashboardWorkspace({
 
   // Modals
   const [accountModalOpen, setAccountModalOpen] = useState(false)
+  const [playgroundOpen, setPlaygroundOpen] = useState(false)
   const [topicModalOpen, setTopicModalOpen] = useState(false)
   const [topicModalFilter, setTopicModalFilter] = useState('all')
   const [planModalOpen, setPlanModalOpen] = useState(false)
@@ -382,6 +384,7 @@ function DashboardWorkspace({
     setSelectedCategoryId(question.categoryId)
     setSelectedQuestionId(question.id)
     setPanelMode('question')
+    setPlaygroundOpen(true)
     if (!isDesktop) setMobileTab('details')
   }
 
@@ -1508,6 +1511,7 @@ function DashboardWorkspace({
               setSelectedQuestionId(null)
               setPanelMode('category')
             }}
+            onOpenPlayground={() => setPlaygroundOpen(true)}
             onOpenTopicModal={(filter) => {
               setTopicModalFilter(filter)
               setTopicModalOpen(true)
@@ -1715,6 +1719,18 @@ function DashboardWorkspace({
             <span>{formatCompactCount(siteStats.engaged)} engaged</span>
           </div>
         </div>
+      )}
+
+      {playgroundOpen && selectedQuestion && (
+        <CodePlaygroundModal
+          question={selectedQuestion}
+          category={selectedCategory}
+          questionStatus={getStatus(progressMap, selectedQuestion.id)}
+          storageKeys={storageKeys}
+          onSetQuestionStatus={handleSetQuestionStatus}
+          onClose={() => setPlaygroundOpen(false)}
+          onNotice={showNotice}
+        />
       )}
 
       {accountModalOpen && (

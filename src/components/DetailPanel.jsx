@@ -33,6 +33,7 @@ export function DetailPanel({
   onSelectCategory,
   onSelectQuestion,
   onBackToCategory,
+  onOpenPlayground,
   onOpenTopicModal,
   onOpenBriefModal,
 }) {
@@ -99,7 +100,7 @@ export function DetailPanel({
                 })}
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
                 <button
                   type="button"
                   onClick={onBackToCategory}
@@ -107,21 +108,35 @@ export function DetailPanel({
                 >
                   ← Back to {category.shortName}
                 </button>
-                {question.verifiedUrl ? (
-                  <a
-                    href={question.verifiedUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="explore-btn shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-[10.5px] font-medium text-[#E4EFEF] transition-colors cursor-pointer"
-                  >
-                    <span>Open on {question.platform}</span>
-                    <ExternalLinkIcon className="w-[11px] h-[11px] text-[#9FB8BC]" />
-                  </a>
-                ) : (
-                  <span className="px-2.5 py-1 rounded-[6px] bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#7D9195]">
-                    No verified external link
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onOpenPlayground && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPlayground(question)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] bg-[#164236] hover:bg-[#1E5647] border border-[#62D9A2]/50 text-[10.5px] font-medium text-[#E8FBF2] transition-colors cursor-pointer"
+                    >
+                      <svg className="w-[9.5px] h-[9.5px]" viewBox="0 0 12 12" fill="currentColor">
+                        <path d="M2.5 1.5L10.5 6L2.5 10.5V1.5Z" />
+                      </svg>
+                      <span>Solve & Run</span>
+                    </button>
+                  )}
+                  {question.verifiedUrl ? (
+                    <a
+                      href={question.verifiedUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="explore-btn shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] text-[10.5px] font-medium text-[#E4EFEF] transition-colors cursor-pointer"
+                    >
+                      <span>{question.platform}</span>
+                      <ExternalLinkIcon className="w-[11px] h-[11px] text-[#9FB8BC]" />
+                    </a>
+                  ) : (
+                    <span className="px-2 py-1 rounded-[6px] bg-white/[0.04] border border-white/[0.08] text-[9.5px] text-[#7D9195]">
+                      No ext. link
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           </div>

@@ -48,6 +48,8 @@ export function getScopedStorageKeys(accountId) {
       history: HISTORY_STORAGE_KEY,
       prefs: PREFS_STORAGE_KEY,
       chat: CHAT_STORAGE_KEY,
+      code: 'jarvis-dsa-code-v1',
+      notes: 'jarvis-dsa-notes-v1',
     }
   }
   const prefix = `jarvis-dsa-u:${accountId}`
@@ -56,6 +58,8 @@ export function getScopedStorageKeys(accountId) {
     history: `${prefix}:history-v1`,
     prefs: `${prefix}:prefs-v1`,
     chat: `${prefix}:chat-v1`,
+    code: `${prefix}:code-v1`,
+    notes: `${prefix}:notes-v1`,
   }
 }
 
